@@ -1217,6 +1217,9 @@
               <span>{t.owner}</span><strong>{current.owner || "—"}</strong>
             </div>
           </div>
+          {#key current.id}
+            <ScenarioPanel {api} {lang} milestones={graph.milestones} milestone={current} onchange={() => load(false)} />
+          {/key}
           {#if current.description}<h3>{t.description}</h3>
             <p class="description">
               {current.description}
@@ -1287,7 +1290,7 @@
             }
             selected = "";
             navigate("scenarios");
-          }}>⌁ {t.whatif}</button>
+          }}>⌁ {lang === "ru" ? "Добавить в сценарий" : "Add to scenario"}</button>
         </div>
         <div class="detail-actions">
           <button class="primary" onclick={() => open("milestone", current.id)}

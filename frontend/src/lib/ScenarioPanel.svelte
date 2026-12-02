@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Conflict, Milestone } from "./graph";
+  import { en, ru } from "../i18n";
 
   type Change = { milestone_id: string; planned_date: string };
   type Review = {
@@ -10,12 +11,13 @@
     changed_conflicts: { before: Conflict; after: Conflict }[];
   };
   let {
-    api, milestones, lang, draft = $bindable(), onchange,
+    api, milestones, lang, milestone, draft = $bindable({ name: "", changes: [] }), onchange,
   }: {
     api: (path: string, method?: string, body?: unknown) => Promise<any>;
     milestones: Milestone[];
     lang: string;
-    draft: { name: string; changes: Change[] };
+    draft?: { name: string; changes: Change[] };
+    milestone?: Milestone;
     onchange: () => Promise<unknown>;
   } = $props();
 
@@ -32,7 +34,17 @@
     added: "New conflicts", cleared: "Cleared conflicts", changed: "Changed conflicts",
     original: "Current date", proposed: "Proposed date", milestone: "Milestone", days: "days",
   });
+  let quick = $derived(lang === "ru" ? ru : en);
   let selected = $state("");
+  let proposed = $state<string | undefined>(undefined);
+  let proposedDate = $derived(proposed ?? milestone?.planned_date ?? "");
+  let input = $derived(milestone
+    ? { name: "Milestone date change", changes: [{ milestone_id: milestone.id, planned_date: proposedDate }] }
+    : draft);
+  let canPreview = $derived(milestone
+    ? !!proposedDate && proposedDate !== milestone.planned_date
+    : !!draft.name.trim() && !!draft.changes.length && draft.changes.every(c => c.planned_date));
+  let conflictHeading = $derived(milestone ? "h4" : "h2");
   let review = $state<Review | null>(null);
   let busy = $state(false), error = $state(""), notice = $state("");
   let byID = $derived(new Map(milestones.map(m => [m.id, m])));
@@ -51,17 +63,19 @@
     invalidate();
   }
   async function submit(apply: boolean) {
-    if (busy) return;
+    if (busy || (apply ? !review : !canPreview)) return;
     busy = true;
     error = "";
+    if (!apply) invalidate();
     try {
       const result = await api(apply ? "/scenarios/apply" : "/scenarios/preview", "POST", {
-        name: draft.name,
-        changes: draft.changes,
+        name: input.name,
+        changes: input.changes,
         ...(apply ? { preview_token: review?.preview_token } : {}),
       });
       if (apply) {
-        draft = { name: "", changes: [] };
+        if (milestone) proposed = undefined;
+        else draft = { name: "", changes: [] };
         invalidate();
         notice = t.applied;
         await onchange();
@@ -81,50 +95,68 @@
   }
 </script>
 
-<section class="settings planning-panel" aria-label={t.heading}>
-  <h1>{t.heading}</h1>
+<section class="planning-panel" class:settings={!milestone} class:whatif={!!milestone}
+  aria-label={milestone ? quick.whatif : t.heading}>
+  {#if milestone}<h3>{quick.whatif}</h3>{:else}<h1>{t.heading}</h1>{/if}
   <fieldset disabled={busy}>
-    <label>{t.name}<input bind:value={draft.name} maxlength="160" oninput={invalidate} /></label>
-    <div class="planning-controls">
-      <label>{t.choose}
-        <select bind:value={selected}>
-          <option value="">—</option>
-          {#each milestones.filter(m => !added.has(m.id)) as m (m.id)}
-            <option value={m.id}>{m.title} · {m.planned_date}</option>
-          {/each}
-        </select>
-      </label>
-      <button onclick={add} disabled={!selected}>{t.add}</button>
-    </div>
-    {#each draft.changes as change (change.milestone_id)}
-      <div class="planning-controls">
-        <label>{title(change.milestone_id)} · {t.date}
-          <input type="date" bind:value={change.planned_date} onchange={invalidate} />
-        </label>
-        <button onclick={() => {
-          draft.changes = draft.changes.filter(c => c.milestone_id !== change.milestone_id);
+    {#if milestone}
+      <label>{quick.proposed}
+        <input type="date" value={proposedDate} oninput={(event) => {
+          proposed = event.currentTarget.value;
           invalidate();
-        }}>{t.remove}</button>
+          error = "";
+        }} />
+      </label>
+    {:else}
+      <label>{t.name}<input bind:value={draft.name} maxlength="160" oninput={invalidate} /></label>
+      <div class="planning-controls">
+        <label>{t.choose}
+          <select bind:value={selected}>
+            <option value="">—</option>
+            {#each milestones.filter(m => !added.has(m.id)) as m (m.id)}
+              <option value={m.id}>{m.title} · {m.planned_date}</option>
+            {/each}
+          </select>
+        </label>
+        <button onclick={add} disabled={!selected}>{t.add}</button>
       </div>
-    {/each}
-    <button onclick={() => submit(false)} disabled={!draft.name.trim() || !draft.changes.length || draft.changes.some(c => !c.planned_date)}>{t.preview}</button>
+      {#each draft.changes as change (change.milestone_id)}
+        <div class="planning-controls">
+          <label>{title(change.milestone_id)} · {t.date}
+            <input type="date" bind:value={change.planned_date} onchange={invalidate} />
+          </label>
+          <button onclick={() => {
+            draft.changes = draft.changes.filter(c => c.milestone_id !== change.milestone_id);
+            invalidate();
+          }}>{t.remove}</button>
+        </div>
+      {/each}
+    {/if}
+    <button onclick={() => submit(false)} disabled={!canPreview}>{milestone ? quick.simulate : t.preview}</button>
   </fieldset>
   {#if review}
-    <table>
-      <thead><tr><th>{t.milestone}</th><th>{t.original}</th><th>{t.proposed}</th></tr></thead>
-      <tbody>{#each review.dates as change (change.milestone_id)}
-        <tr><td>{title(change.milestone_id)}</td><td>{change.original_date}</td><td>{change.proposed_date}</td></tr>
-      {/each}</tbody>
-    </table>
-    <h2>{t.added} ({review.new_conflicts.length})</h2>
+    {#if milestone}
+      {#each review.dates as change (change.milestone_id)}
+        <p>{t.original}: {change.original_date} → {change.proposed_date}</p>
+      {/each}
+    {:else}
+      <table>
+        <thead><tr><th>{t.milestone}</th><th>{t.original}</th><th>{t.proposed}</th></tr></thead>
+        <tbody>{#each review.dates as change (change.milestone_id)}
+          <tr><td>{title(change.milestone_id)}</td><td>{change.original_date}</td><td>{change.proposed_date}</td></tr>
+        {/each}</tbody>
+      </table>
+    {/if}
+    <svelte:element this={conflictHeading}>{t.added} ({review.new_conflicts.length})</svelte:element>
     {#each review.new_conflicts as c}<p>{edge(c)} · {c.days} {t.days}</p>{/each}
-    <h2>{t.cleared} ({review.cleared_conflicts.length})</h2>
+    <svelte:element this={conflictHeading}>{t.cleared} ({review.cleared_conflicts.length})</svelte:element>
     {#each review.cleared_conflicts as c}<p>{edge(c)} · {c.days} {t.days}</p>{/each}
     {#if review.changed_conflicts.length}
-      <h2>{t.changed} ({review.changed_conflicts.length})</h2>
+      <svelte:element this={conflictHeading}>{t.changed} ({review.changed_conflicts.length})</svelte:element>
       {#each review.changed_conflicts as c}<p>{edge(c.after)} · {c.before.days} → {c.after.days} {t.days}</p>{/each}
     {/if}
-    <button class="primary" onclick={() => submit(true)} disabled={busy}>{t.apply}</button>
+    {#if milestone}<button onclick={invalidate} disabled={busy}>{quick.cancel}</button>{/if}
+    <button class="primary" onclick={() => submit(true)} disabled={busy}>{milestone ? quick.apply : t.apply}</button>
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if notice}<p role="status">{notice}</p>{/if}
