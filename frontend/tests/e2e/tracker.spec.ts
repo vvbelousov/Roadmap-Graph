@@ -29,6 +29,13 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
     owner: "",
     external_url: "https://tracker.yandex.ru/CORE-1",
   };
+  const replacement = {
+    ...milestone,
+    id: "m2",
+    title: "Replacement milestone",
+    planned_date: "2027-03-01",
+    external_url: "https://tracker.yandex.ru/CORE-2",
+  };
   let imported = false;
   let connection: any = {
     enabled: false,
@@ -62,7 +69,7 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
     r.fulfill({
       json: {
         projects: [project],
-        milestones: imported ? [milestone] : [],
+        milestones: imported ? [milestone, replacement] : [replacement],
         dependencies: [],
       },
     }),
@@ -159,6 +166,17 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
       await route.fulfill({ json: { linked: true } });
       return;
     }
+    if (path === "/api/tracker/milestones/m2/link") {
+      expect(route.request().postDataJSON()).toEqual({ issue: replacement.external_url });
+      tracker.records.push({
+        local_id: replacement.id,
+        issue_key: "CORE-2",
+        url: replacement.external_url,
+        state: "pending_reconcile",
+      });
+      await route.fulfill({ json: { state: "pending_reconcile" } });
+      return;
+    }
     if (path === "/api/tracker") {
       await route.fulfill({
         json: {
@@ -237,6 +255,13 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
   await relink.click();
   await expect(excluded).toHaveCount(0);
   await expect(exclude).not.toBeChecked();
+  const replacementMarker = page.getByRole("button", { name: replacement.title, exact: true });
+  await replacementMarker.scrollIntoViewIfNeeded();
+  await replacementMarker.locator("circle").nth(1).click();
+  await expect(page.getByRole("textbox", { name: "Tracker issue key or URL" })).toHaveValue(replacement.external_url);
+  await page.getByRole("button", { name: "Link existing issue" }).click();
+  await expect(page.getByText("Synchronization: Awaiting synchronization")).toBeVisible();
+  await expect(page.getByRole("link", { name: "CORE-2 ↗" })).toHaveAttribute("href", replacement.external_url);
   await page.getByRole("button", { name: "Theme", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByRole("button", { name: "Settings", exact: true }).click();

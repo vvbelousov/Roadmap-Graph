@@ -93,6 +93,7 @@ All routes require the existing session and mutation CSRF header. Credentials ar
 | POST | `/api/tracker/milestones/{id}/publish` | `{ "selection_id": "core-releases" }`; stable queue destination from the milestone's project only; 202 after durable enqueue |
 | POST | `/api/tracker/milestones/{id}/unlink` | Detaches the binding and cancels pending work. Accepts optional `exclude_from_import` |
 | POST | `/api/tracker/milestones/{id}/relink` | Restores the retained binding and clears the import exclusion. Returns 409 if the binding cannot be restored |
+| POST | `/api/tracker/milestones/{id}/link` | Accepts `{"issue":"CORE-123"}` or a Tracker URL. Verifies the issue and binds it to the existing milestone for reconciliation |
 | POST | `/api/tracker/milestones/{id}/resolve` | `{ "revision": 7, "conflict_token": "token-from-status", "choices": { "title": "local", "description": "remote" } }`; choose every disputed field using the owning project's mapping |
 
 Settings GET returns revision 0 for an unsaved configuration. PUT requires that revision and returns the new one. Stale saves return 409; reload and review before retrying. Shared settings contain no selections or mappings, and project selections contain only stable `id`, `queue`, and `query` (no `project_id`/`new_project`). Unknown/legacy fields return 400. Nonexistent project IDs return 404. Legacy global `/api/tracker/preview` and `/api/tracker/import` return 410; they cannot overwrite project mappings.
