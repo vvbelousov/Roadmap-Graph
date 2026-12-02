@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
 	"time"
 )
@@ -344,7 +345,7 @@ func (s *Server) reconcileEdges(ctx context.Context, c TrackerConfig, locals map
 				if mapping == nil {
 					continue
 				}
-				_, e = s.trackerRequest(ctx, c, "POST", issuePath(scope[ownerLocal])+"/links", map[string]string{"relationship": mapping.Relationship, "issue": scope[otherEndpoint(d, ownerLocal)]}, nil)
+				_, e = s.mutateTrackerLink(ctx, c, scope[d.PrerequisiteID], scope[d.DependentID], "POST", issuePath(scope[ownerLocal])+"/links", map[string]string{"relationship": mapping.Relationship, "issue": scope[otherEndpoint(d, ownerLocal)]})
 			} else {
 				if e = s.ensureLinkIntent(ownerLocal); e != nil {
 					return e
@@ -356,7 +357,7 @@ func (s *Server) reconcileEdges(ctx context.Context, c TrackerConfig, locals map
 				if blocked > 0 {
 					return errTrackerRetryWaiting
 				}
-				_, e = s.trackerRequest(ctx, c, "DELETE", issuePath(r.Source)+"/links/"+r.LinkID, nil, nil)
+				_, e = s.mutateTrackerLink(ctx, c, scope[d.PrerequisiteID], scope[d.DependentID], "DELETE", issuePath(r.Source)+"/links/"+r.LinkID, nil)
 			}
 			if e != nil {
 				return e
@@ -372,6 +373,14 @@ func (s *Server) reconcileEdges(ctx context.Context, c TrackerConfig, locals map
 		}
 	}
 	return nil
+}
+
+func (s *Server) mutateTrackerLink(ctx context.Context, c TrackerConfig, first, second, method, path string, body any) (http.Header, error) {
+	if !s.claimTrackerIssues(first, second) {
+		return nil, errTrackerStale
+	}
+	defer s.releaseTrackerIssues(first, second)
+	return s.trackerRequest(ctx, c, method, path, body, nil)
 }
 
 func (s *Server) ensureLinkIntent(id string) error {

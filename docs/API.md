@@ -90,6 +90,7 @@ All routes require the existing session and mutation CSRF header. Credentials ar
 | POST | `/api/projects/{id}/tracker/import` | `{ "preview_id": "..." }`; atomically applies unchanged preview owned by this project |
 | POST | `/api/projects/{id}/tracker/sync` | 202, schedules only this project's reconciliation; GET for results |
 | POST | `/api/projects/{id}/tracker/retry` | Resets only this project's outbox attempts/backoff; then synchronize |
+| POST | `/api/tracker/milestones/{id}/sync` | Reconciles fields of the already linked issue and returns `{"state":"..."}`. May run during project sync. Returns 409 if the lane or issue is busy, 429 during shared cooldown. Uploads require verified queue membership |
 | POST | `/api/tracker/milestones/{id}/publish` | `{ "selection_id": "core-releases" }`; stable queue destination from the milestone's project only; 202 after durable enqueue |
 | POST | `/api/tracker/milestones/{id}/unlink` | Detaches the binding and cancels pending work. Accepts optional `exclude_from_import` |
 | POST | `/api/tracker/milestones/{id}/relink` | Restores the retained binding and clears the import exclusion. Returns 409 if the binding cannot be restored |

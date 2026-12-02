@@ -204,7 +204,7 @@ they search configured selections, merge incoming fields, and reconcile dependen
 These paths retain the existing ability to converge outgoing differences after
 selection membership has been verified, including query selections. Manual requests
 are coalesced; different queued project requests combine into one connection-wide
-run. The single worker serializes reconciliation and uploads. A selection search
+run. The background worker serializes full reconciliation and outbox uploads. A selection search
 validates the connection and that project's configuration between remote requests,
 then loads current local graph state. After each successful search request the worker
 can process one due field update by stable issue ID, then resume pagination. It
@@ -216,6 +216,14 @@ after concurrent writes. Periodic runs retry stale results after a short delay.
 The Tracker panel shows outgoing requests in flight, errors, and scheduled retry
 times. Query-only matches deferred to reconciliation and exhausted attempts have
 no scheduled targeted retry.
+
+Use **Synchronize this milestone** in milestone details to reconcile the fields of
+one linked issue even while project synchronization is running. It fetches the
+issue by stable ID and uses the same conflict rules as the background worker.
+For query-only selections, the action can pull mapped fields, while outgoing
+changes wait for the full selection check. Dependencies stay with their existing
+workers. The background and manual paths share request pacing and cooldown, and
+serialize writes to the same issue. The manual path runs one milestone at a time.
 
 The global write mutex protects only local snapshots and short local transactions.
 Every Tracker network boundary releases it, then validates the captured state after

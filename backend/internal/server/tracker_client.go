@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,9 +23,11 @@ import (
 const trackerOrigin = "https://api.tracker.yandex.net"
 
 type trackerClient struct {
-	http   *http.Client
-	origin string
-	pause  time.Duration
+	http        *http.Client
+	origin      string
+	pause       time.Duration
+	paceMu      sync.Mutex
+	nextRequest time.Time
 }
 
 func newTrackerClient() *trackerClient {
@@ -91,6 +94,20 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 		return nil
 	}
 }
+
+// Reserve an attempt slot across background and milestone requests.
+func (c *trackerClient) pace(ctx context.Context) error {
+	c.paceMu.Lock()
+	now := time.Now()
+	if c.nextRequest.Before(now) {
+		c.nextRequest = now
+	}
+	delay := c.nextRequest.Sub(now)
+	c.nextRequest = c.nextRequest.Add(c.pause)
+	c.paceMu.Unlock()
+	return sleepContext(ctx, delay)
+}
+
 func (c *trackerClient) request(ctx context.Context, cfg TrackerConfig, method, path string, body, out any) (http.Header, error) {
 	u, e := url.Parse(path)
 	if e != nil {
@@ -116,7 +133,7 @@ func (c *trackerClient) request(ctx context.Context, cfg TrackerConfig, method, 
 		return nil, e
 	}
 	for attempt := 0; attempt < 4; attempt++ {
-		if e = sleepContext(ctx, c.pause); e != nil {
+		if e = c.pace(ctx); e != nil {
 			return nil, e
 		}
 		req, e := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(b))
@@ -157,6 +174,11 @@ func (c *trackerClient) request(ctx context.Context, cfg TrackerConfig, method, 
 				}
 			}
 			return resp.Header, nil
+		}
+		// Publish a server-directed rate limit to the shared cooldown instead
+		// of sleeping inside one lane while another can still send requests.
+		if resp.StatusCode == 429 && retryAt(resp.Header) > time.Now().Unix() {
+			return resp.Header, newTrackerHTTPError(resp, method, u.EscapedPath(), data, secret)
 		}
 		if resp.StatusCode != 429 && resp.StatusCode < 500 || attempt == 3 {
 			return resp.Header, newTrackerHTTPError(resp, method, u.EscapedPath(), data, secret)

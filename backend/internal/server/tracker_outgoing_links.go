@@ -119,9 +119,9 @@ func (s *Server) outgoingTrackerLinks(ctx context.Context, c TrackerConfig, opID
 				return errTrackerNeedsReconciliation
 			}
 			if desired {
-				_, e = s.trackerRequest(ctx, c, "POST", issuePath(scope[ownerLocal])+"/links", map[string]string{"relationship": mapping.Relationship, "issue": scope[otherEndpoint(d, ownerLocal)]}, nil)
+				_, e = s.mutateTrackerLink(ctx, c, scope[d.PrerequisiteID], scope[d.DependentID], "POST", issuePath(scope[ownerLocal])+"/links", map[string]string{"relationship": mapping.Relationship, "issue": scope[otherEndpoint(d, ownerLocal)]})
 			} else {
-				_, e = s.trackerRequest(ctx, c, "DELETE", issuePath(r.Source)+"/links/"+r.LinkID, nil, nil)
+				_, e = s.mutateTrackerLink(ctx, c, scope[d.PrerequisiteID], scope[d.DependentID], "DELETE", issuePath(r.Source)+"/links/"+r.LinkID, nil)
 			}
 			if e != nil {
 				return e

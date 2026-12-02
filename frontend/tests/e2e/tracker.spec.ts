@@ -166,6 +166,12 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
       await route.fulfill({ json: { linked: true } });
       return;
     }
+    if (path === "/api/tracker/milestones/m2/sync") {
+      expect(route.request().method()).toBe("POST");
+      tracker.records[1].state = "synchronized";
+      await route.fulfill({ json: { state: "synchronized" } });
+      return;
+    }
     if (path === "/api/tracker/milestones/m2/link") {
       expect(route.request().postDataJSON()).toEqual({ issue: replacement.external_url });
       tracker.records.push({
@@ -262,6 +268,8 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
   await page.getByRole("button", { name: "Link existing issue" }).click();
   await expect(page.getByText("Synchronization: Awaiting synchronization")).toBeVisible();
   await expect(page.getByRole("link", { name: "CORE-2 ↗" })).toHaveAttribute("href", replacement.external_url);
+  await page.getByRole("button", { name: "Synchronize this milestone" }).click();
+  await expect(page.getByText("Synchronization: Synchronized", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Theme", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByRole("button", { name: "Settings", exact: true }).click();

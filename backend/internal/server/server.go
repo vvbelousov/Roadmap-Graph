@@ -50,6 +50,10 @@ type Server struct {
 	trackerManual chan string
 	trackerEpoch  uint64
 	trackerActive atomic.Pointer[trackerActiveOperation]
+	// The following Tracker fields are protected by writeMu.
+	trackerIssueGates   map[string]bool
+	trackerTargetActive bool
+	trackerScanRefresh  map[string]bool
 }
 
 func New(db *sql.DB, c Config) (*Server, error) {
@@ -163,7 +167,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.writeMu.Lock()
-				defer func() { s.trackerEpoch++; s.writeMu.Unlock(); s.wakeTracker() }()
+				ctx := s.trackerContext(r.Context())
+				run := trackerRunFrom(ctx)
+				defer func() {
+					if !run.skipEpoch {
+						s.trackerEpoch++
+					}
+					s.writeMu.Unlock()
+					s.wakeTracker()
+				}()
 				if e := s.setAuditActor(v.Actor); e != nil {
 					fail(w, 500, "Database error")
 					return
@@ -173,8 +185,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						slog.Error("Cannot reset database audit actor", "error", e)
 					}
 				}()
-				ctx := s.trackerContext(r.Context())
-				trackerRunFrom(ctx).actor = v.Actor
+				run.actor = v.Actor
 				r = r.WithContext(ctx)
 			}
 		}

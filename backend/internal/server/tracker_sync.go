@@ -476,6 +476,8 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 	}
 	selected := map[string]map[string]any{}
 	attempted := map[string]bool{}
+	s.trackerScanRefresh = attempted
+	defer func() { s.trackerScanRefresh = nil }()
 	searchCtx := s.trackerSelectionContext(ctx, c, attempted)
 	for _, sel := range c.Selections {
 		body := map[string]any{"filter": map[string]string{"queue": sel.Queue}}
@@ -511,6 +513,7 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 	}
 	locals := map[string]string{}
 	anyError := false
+	fieldsBusy := false
 	for _, x := range records {
 		if x.ProjectID != c.ProjectID {
 			continue
@@ -518,26 +521,30 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 		if x.State == "unlinked" || x.LocalID == "" {
 			continue
 		}
+		if !s.claimTrackerIssues(x.ExternalID) {
+			fieldsBusy = true
+			continue
+		}
 		v, in := selected[x.ExternalID]
-		issueCtx := s.issueContext(ctx, c, ms[x.LocalID], x)
-		// A page may predate an upload that ran while this search was active.
-		// Reconcile against a fresh issue, preserving the search membership.
-		if !in || attempted[x.ExternalID] {
-			v, e = s.trackerIssue(issueCtx, c, x.ExternalID)
-			if e != nil {
-				if er := s.recordFailure(issueCtx, x, e); er != nil {
-					return er
-				}
-				anyError = true
+		m := ms[x.LocalID]
+		refresh := attempted[x.ExternalID]
+		if refresh {
+			m, e = s.trackerMilestone(x.LocalID)
+			current, err := s.trackerRecord(x.LocalID)
+			if e != nil || err != nil || m.ProjectID != c.ProjectID || current.ExternalID != x.ExternalID {
+				s.releaseTrackerIssues(x.ExternalID)
 				continue
 			}
-			if in {
-				matchesQueue, queryUnknown := targetedTrackerSelection(c, v)
-				in = matchesQueue || queryUnknown != ""
-			}
+			x = current
 		}
-		if e = s.reconcileIssue(issueCtx, c, ms[x.LocalID], x, v, in); e != nil {
-			return e
+		in, failed, err := s.syncSelectedTrackerIssue(ctx, c, m, x, v, in, refresh)
+		s.releaseTrackerIssues(x.ExternalID)
+		if err != nil {
+			return err
+		}
+		if failed {
+			anyError = true
+			continue
 		}
 		var state string
 		s.db.QueryRow("SELECT state FROM tracker_records WHERE external_id=?", x.ExternalID).Scan(&state)
@@ -547,6 +554,10 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 		if in && state == "synchronized" {
 			locals[x.ExternalID] = x.LocalID
 		}
+	}
+	// An incomplete field pass cannot acknowledge dependency intents.
+	if fieldsBusy {
+		return errTrackerStale
 	}
 	locals, e = s.eligibleTrackerLocals(c, locals)
 	if e != nil {
@@ -589,6 +600,24 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 	}
 	return nil
 }
+
+// A search page can predate an independent synchronization of this issue.
+func (s *Server) syncSelectedTrackerIssue(ctx context.Context, c TrackerConfig, m Milestone, x TrackerRecord, issue map[string]any, in, refresh bool) (bool, bool, error) {
+	ctx = s.issueContext(ctx, c, m, x)
+	if !in || refresh {
+		var err error
+		issue, err = s.trackerIssue(ctx, c, x.ExternalID)
+		if err != nil {
+			return false, true, s.recordFailure(ctx, x, err)
+		}
+		if in {
+			matchesQueue, queryUnknown := targetedTrackerSelection(c, issue)
+			in = matchesQueue || queryUnknown != ""
+		}
+	}
+	return in, false, s.reconcileIssue(ctx, c, m, x, issue, in)
+}
+
 func (s *Server) publishPending(ctx context.Context, c TrackerConfig, operationID string) error {
 	if e := s.verifyOutboxContext(c); e != nil {
 		return e

@@ -61,6 +61,7 @@ func (s *Server) trackerRoutes() {
 		}
 		respond(w, 200, map[string]bool{"ready": true})
 	})
+	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/sync", s.syncMilestoneTracker)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/publish", s.publishTracker)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/unlink", s.unlinkTracker)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/relink", s.relinkTracker)
