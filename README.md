@@ -32,7 +32,7 @@ docker compose up --build -d
 
 Open <http://localhost:8080> and sign in with that password. The example binds only to loopback. A named volume stores SQLite data. Demo data is never implicitly added to an existing database: set `ROADMAP_DEMO=true` in `.env`, restart, then use the authenticated demo initialization action in an empty application.
 
-For HTTPS behind a trusted reverse proxy, set `ROADMAP_COOKIE_SECURE=true`, forward requests to the loopback endpoint, and terminate TLS at the proxy. Keep the password private. Do not directly expose an HTTP deployment to the Internet.
+For HTTPS behind a trusted reverse proxy, set `ROADMAP_COOKIE_SECURE=true`, forward requests to the loopback endpoint, and terminate TLS at the proxy. If the proxy runs on another host, set `ROADMAP_BIND_IP` to an explicit private host address and restrict port 8080 to that proxy at the firewall. Keep the password private.
 
 ## Configuration
 
@@ -49,7 +49,7 @@ The Go executable reads environment variables. Compose reads `.env`; the local r
 
 ## Local development
 
-Requires Node.js 22+, a supported Go release (Docker uses Go 1.27.3; module language baseline 1.24), a C compiler and SQLite driver build prerequisites (Debian `build-essential`). SQLite itself is bundled by the Go driver; a separate database service is unnecessary.
+Requires Node.js 22+, a supported Go release (Docker uses Go 1.27.4; module language baseline 1.24), a C compiler and SQLite driver build prerequisites (Debian `build-essential`). SQLite itself is bundled by the Go driver; a separate database service is unnecessary.
 
 ```sh
 cd frontend
@@ -75,16 +75,15 @@ The single-origin development runner serves built frontend assets at <http://loc
 (cd frontend && npm run check && npm test && npm run build)
 ```
 
-The Playwright journey is in `frontend/tests/e2e/core.spec.ts`. Start an isolated, empty test database first; this test creates persistent records.
+Run Playwright against a disposable SQLite database using the locally built backend and frontend. CI uses the same launcher and also builds, starts, backs up and restores a disposable Compose deployment.
 
 ```sh
-cd frontend
-npx playwright install chromium
-ROADMAP_TEST_URL=http://127.0.0.1:5173 \
-ROADMAP_TEST_PASSWORD='your-isolated-test-password' npm run test:e2e
+(cd backend && go build -o roadmap ./cmd/roadmap)
+(cd frontend && npx playwright install chromium)
+bash scripts/test-browser.sh
 ```
 
-In managed ChatGPT Work environments use the provided preview/browser route; do not install an alternative browser route to bypass environment restrictions. See the verification report for which commands actually ran here.
+See [verification notes](docs/VERIFICATION.md) for historical results.
 
 ## Data persistence, backup and restore
 

@@ -30,7 +30,7 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
-Compose привязывает порт к loopback. Данные сохраняются в именованном volume. Для доступа через Интернет нужен TLS reverse proxy и `ROADMAP_COOKIE_SECURE=true`.
+Compose привязывает порт к loopback. Данные сохраняются в именованном volume. Для доступа через Интернет нужен TLS reverse proxy и `ROADMAP_COOKIE_SECURE=true`. Если прокси на другом хосте, задайте `ROADMAP_BIND_IP` с приватным IP сервера и ограничьте доступ к порту 8080 адресом прокси.
 
 ## Что проверено
 

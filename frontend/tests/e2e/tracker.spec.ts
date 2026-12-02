@@ -109,6 +109,7 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
         {
           local_id: "m1",
           local_revision: 1,
+          conflict_token: "initial-conflict",
           issue_key: "CORE-1",
           url: milestone.external_url,
           state: "conflict",
@@ -126,10 +127,19 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
       return;
     }
     if (path.endsWith("/resolve")) {
-      expect(route.request().postDataJSON()).toEqual({
-        choices: { title: "remote" },
-        revision: 1,
-      });
+      const body = route.request().postDataJSON();
+      expect(body.choices).toEqual({ title: "remote" });
+      expect(body.revision).toBe(1);
+      if (body.conflict_token === "initial-conflict") {
+        tracker.records[0].conflict_token = "updated-conflict";
+        tracker.records[0].conflicts.title.remote = "Tracker V3";
+        await route.fulfill({
+          status: 409,
+          json: { error: { message: "Tracker conflict changed; review the current values" } },
+        });
+        return;
+      }
+      expect(body.conflict_token).toBe("updated-conflict");
       tracker.records[0].state = "pending_upload";
       tracker.records[0].conflicts = {};
       await route.fulfill({ json: { resolved: true } });
@@ -189,6 +199,14 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
   ).toBeVisible();
   await page.getByLabel("Keep Tracker value: Tracker V2").check();
   await page.getByRole("button", { name: "Resolve selected values" }).click();
+  await expect(page.getByRole("alert")).toContainText("Tracker conflict changed");
+  const updatedChoice = page.getByLabel("Keep Tracker value: Tracker V3");
+  await expect(updatedChoice).toBeVisible();
+  await expect(updatedChoice).not.toBeChecked();
+  const resolve = page.getByRole("button", { name: "Resolve selected values" });
+  await expect(resolve).toBeDisabled();
+  await updatedChoice.check();
+  await resolve.click();
   await expect(page.getByText("Synchronization: Pending upload")).toBeVisible();
   await page.getByRole("button", { name: "Theme", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");

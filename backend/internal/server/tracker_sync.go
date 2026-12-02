@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -397,11 +396,12 @@ func (s *Server) syncTrackerLocked(ctx context.Context, requested TrackerConfig)
 		}
 		rows.Close()
 	}
-	failures := []string{}
+	failures := []error{}
 	for _, id := range ids {
+		trackerRunFrom(ctx).epoch = s.trackerEpoch
 		c, e := s.resolveTrackerConfig(id)
 		if e != nil {
-			failures = append(failures, id+": "+e.Error())
+			failures = append(failures, fmt.Errorf("%s: %w", id, e))
 			continue
 		}
 		if !c.Enabled {
@@ -425,7 +425,7 @@ func (s *Server) syncTrackerLocked(ctx context.Context, requested TrackerConfig)
 			if requested.ProjectID != "" {
 				return e
 			}
-			failures = append(failures, id+": "+e.Error())
+			failures = append(failures, fmt.Errorf("%s: %w", id, e))
 		} else {
 			s.db.Exec("UPDATE tracker_project_config SET last_success=?,last_error='' WHERE project_id=?", now(), id)
 		}
@@ -434,7 +434,7 @@ func (s *Server) syncTrackerLocked(ctx context.Context, requested TrackerConfig)
 		}
 	}
 	if len(failures) > 0 {
-		return fmt.Errorf("Project synchronization needs attention: %s", strings.Join(failures, "; "))
+		return fmt.Errorf("Project synchronization needs attention: %w", errors.Join(failures...))
 	}
 	return nil
 }
@@ -470,16 +470,18 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 			return e
 		}
 	}
-	if e = s.publishPending(ctx, c); e != nil {
-		return e
+	publicationErr := s.publishPending(ctx, c, "")
+	if errors.Is(publicationErr, errTrackerStale) || httpCode(publicationErr) == 401 || httpCode(publicationErr) == 429 {
+		return publicationErr
 	}
 	selected := map[string]map[string]any{}
+	searchCtx := s.trackerSelectionContext(ctx, c)
 	for _, sel := range c.Selections {
 		body := map[string]any{"filter": map[string]string{"queue": sel.Queue}}
 		if sel.Query != "" {
 			body = map[string]any{"query": sel.Query}
 		}
-		batch, e := s.trackerSearch(ctx, c, body)
+		batch, e := s.trackerSearch(searchCtx, c, body)
 		if e != nil {
 			return e
 		}
@@ -490,6 +492,9 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 			}
 			selected[id] = v
 		}
+	}
+	if run := trackerRunFrom(ctx); run != nil {
+		run.epoch = s.trackerEpoch
 	}
 	records, e := s.trackerRecords()
 	if e != nil {
@@ -569,12 +574,15 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 	if queued > 0 {
 		anyError = true
 	}
+	if publicationErr != nil {
+		return publicationErr
+	}
 	if anyError {
 		return fmt.Errorf("some issues need attention; inspect synchronization records")
 	}
 	return nil
 }
-func (s *Server) publishPending(ctx context.Context, c TrackerConfig) error {
+func (s *Server) publishPending(ctx context.Context, c TrackerConfig, operationID string) error {
 	if e := s.verifyOutboxContext(c); e != nil {
 		return e
 	}
@@ -584,7 +592,7 @@ func (s *Server) publishPending(ctx context.Context, c TrackerConfig) error {
 		Due                               int64
 	}
 	ops := []operation{}
-	rows, e := s.db.Query("SELECT id,local_id,payload,attempts,next_attempt,selection_id FROM tracker_outbox WHERE kind='publish' AND project_id=?", c.ProjectID)
+	rows, e := s.db.Query("SELECT id,local_id,payload,attempts,next_attempt,selection_id FROM tracker_outbox WHERE kind='publish' AND project_id=? AND (?='' OR id=?) ORDER BY rowid", c.ProjectID, operationID, operationID)
 	if e != nil {
 		return e
 	}
@@ -596,8 +604,8 @@ func (s *Server) publishPending(ctx context.Context, c TrackerConfig) error {
 		}
 		ops = append(ops, o)
 	}
+	e = rows.Err()
 	rows.Close()
-	g, e := s.graph()
 	if e != nil {
 		return e
 	}
@@ -614,14 +622,9 @@ func (s *Server) publishPending(ctx context.Context, c TrackerConfig) error {
 		if op.Attempts >= 8 || op.Due > time.Now().Unix() {
 			continue
 		}
-		var m Milestone
-		for _, v := range g.Milestones {
-			if v.ID == op.LocalID {
-				m = v
-			}
-		}
-		if m.ID == "" {
-			return fmt.Errorf("Publication milestone missing; recovery required")
+		m, e := s.trackerMilestone(op.LocalID)
+		if e != nil {
+			return fmt.Errorf("Publication milestone unavailable: %w", e)
 		}
 		// A confirmed identity takes precedence over search indexing and field decoding.
 		var externalID string

@@ -14,7 +14,6 @@
     type Milestone,
     type Dependency,
     type Graph,
-    type Conflict,
   } from "./lib/graph";
   const debugView =
     new URLSearchParams(window.location.search).get("debug") === "1";
@@ -32,13 +31,13 @@
   }
   const tr = (key: string) => (t as Record<string, string>)[key] || key;
   let graph = $state<Graph>({ projects: [], milestones: [], dependencies: [] }),
-    conflicts = $state<Conflict[]>([]),
     csrf = "",
     authenticated = $state(false),
     loading = $state(true),
     isDemo = $state(false),
     password = $state(""),
     error = $state("");
+  let conflicts = $derived(localConflicts(graph.milestones, graph.dependencies));
   let hidden = $state<string[]>([]),
     status = $state(""),
     kind = $state(""),
@@ -208,23 +207,31 @@
     const data = res.status === 204 ? null : await res.json();
     if (!res.ok) {
       if (res.status === 401) authenticated = false;
-      throw Error(data?.error?.message || `${res.status}`);
+      throw Object.assign(Error(data?.error?.message || `${res.status}`), { status: res.status });
     }
     return data;
   }
+  let loadSequence = 0;
+  let latestGraphLoad = 0;
+  let latestSettingsLoad = 0;
   async function load(refreshSettings = true) {
+    const sequence = ++loadSequence;
     try {
-      [graph, conflicts] = await Promise.all([
-        api("/graph"),
-        api("/analysis/conflicts"),
-      ]);
+      const next = await api("/graph");
+      if (sequence > latestGraphLoad) {
+        graph = next;
+        latestGraphLoad = sequence;
+      }
       if (refreshSettings) {
         const settings = await api("/settings");
-        isDemo = settings.demo === "fictional";
+        if (sequence > latestSettingsLoad) {
+          isDemo = settings.demo === "fictional";
+          latestSettingsLoad = sequence;
+        }
       }
       return true;
     } catch (e) {
-      error = String((e as Error).message);
+      if (sequence === loadSequence) error = String((e as Error).message);
       return false;
     }
   }

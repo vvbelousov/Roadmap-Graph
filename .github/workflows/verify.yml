@@ -1,0 +1,55 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Go checks and build
+        working-directory: backend
+        run: |
+          go test -race -cover ./...
+          go vet ./...
+          go build -o roadmap ./cmd/roadmap
+      - name: Frontend checks and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Native smoke and browser tests
+        run: |
+          python3 scripts/smoke.py
+          bash scripts/test-browser.sh
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build, test and restore the Compose deployment
+        run: bash scripts/test-container.sh

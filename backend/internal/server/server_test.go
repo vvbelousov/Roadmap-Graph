@@ -46,13 +46,16 @@ func (c *client) expect(method, path, body string, want int) []byte {
 	if method == "POST" && strings.HasSuffix(path, "/resolve") {
 		var payload map[string]any
 		json.Unmarshal([]byte(body), &payload)
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/tracker/milestones/"), "/resolve")
 		if _, ok := payload["revision"]; !ok {
-			var revision int64
-			id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/tracker/milestones/"), "/resolve")
-			c.s.db.QueryRow("SELECT revision FROM milestones WHERE id=?", id).Scan(&revision)
-			payload["revision"] = revision
-			body = jsonText(payload)
+			m, _ := c.s.trackerMilestone(id)
+			payload["revision"] = m.Revision
 		}
+		if _, ok := payload["conflict_token"]; !ok {
+			x, _ := c.s.trackerRecord(id)
+			payload["conflict_token"] = x.conflictToken()
+		}
+		body = jsonText(payload)
 	}
 	if method == "PUT" && path == "/api/projects/order" {
 		var payload map[string]any

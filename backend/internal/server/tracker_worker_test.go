@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -453,5 +454,58 @@ func TestTargetedLinksLeaveFullReconciliationEligible(t *testing.T) {
 				t.Fatalf("link reconciliation failed: remote=%v local=%+v err=%v", f.links, g.Dependencies, e)
 			}
 		})
+	}
+}
+
+func TestIncomingSelectionSurvivesUnrelatedWrites(t *testing.T) {
+	c, fake, cfg := trackerSetup(t)
+	fake.add("1", "baseline")
+	importTracker(t, c)
+	m := localByExternal(t, c.s, "1")
+	var other Project
+	if err := json.Unmarshal(c.expect("POST", "/api/projects", `{"name":"Other project","slug":"independent","color":"#5588ff"}`, 201), &other); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := milestone(c, other, "Other", "2027-03-01")
+	fake.issues["1"]["summary"] = "remote during search"
+	entered, release := fake.barrier(t, "POST", "/v3/issues/_search")
+	done := make(chan struct{})
+	var syncErr error
+	go func() {
+		defer close(done)
+		syncErr = c.s.syncTracker(context.Background(), cfg)
+	}()
+	awaitTracker(t, entered)
+	editTrackerTitle(c, unrelated.ID, "Other revision one")
+	editTrackerTitle(c, unrelated.ID, "Other revision two")
+	close(release)
+	awaitTracker(t, done)
+	if syncErr != nil {
+		t.Fatal(syncErr)
+	}
+	if current := localByExternal(t, c.s, "1"); current.ID != m.ID || current.Title != "remote during search" {
+		t.Fatalf("incoming result did not apply: %+v", current)
+	}
+}
+
+func TestTargetedPublicationFailureDoesNotDelayAnother(t *testing.T) {
+	c, fake, _ := trackerSetup(t)
+	graph, err := c.s.graph()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := milestone(c, graph.Projects[0], "First", "2027-03-01")
+	second := milestone(c, graph.Projects[0], "Second", "2027-03-02")
+	for _, m := range []Milestone{first, second} {
+		c.expect("POST", "/api/tracker/milestones/"+m.ID+"/publish", `{"selection_id":"core-selection"}`, 202)
+	}
+	fake.loseCreate = true
+	c.s.processTrackerOutbox(context.Background())
+	var attempts int
+	if err := c.s.db.QueryRow("SELECT attempts FROM tracker_outbox WHERE local_id=? AND kind='publish'", first.ID).Scan(&attempts); err != nil || attempts != 1 {
+		t.Fatalf("first publication retry: %d %v", attempts, err)
+	}
+	if record, err := c.s.trackerRecord(second.ID); err != nil || record.ExternalID == "" {
+		t.Fatalf("separate publication was delayed: %+v %v", record, err)
 	}
 }

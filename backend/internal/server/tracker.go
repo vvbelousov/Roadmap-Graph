@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -50,6 +51,7 @@ type TrackerConfig struct {
 	Links         []TrackerLinkMapping    `json:"links"`
 }
 type TrackerRecord struct {
+	ConflictToken string                     `json:"conflict_token,omitempty"`
 	LocalRevision int64                      `json:"local_revision"`
 	ProjectID     string                     `json:"project_id"`
 	ExternalID    string                     `json:"external_id"`
@@ -191,7 +193,7 @@ func validateTracker(c TrackerConfig) error {
 }
 func (s *Server) trackerRecords() ([]TrackerRecord, error) {
 	out := []TrackerRecord{}
-	rows, e := s.db.Query("SELECT external_id,connection_id,issue_key,COALESCE(local_id,''),url,version,baseline,state,error,conflicts,COALESCE(project_id,'') FROM tracker_records ORDER BY issue_key")
+	rows, e := s.db.Query("SELECT r.external_id,r.connection_id,r.issue_key,COALESCE(r.local_id,''),r.url,r.version,r.baseline,r.state,r.error,r.conflicts,COALESCE(r.project_id,''),COALESCE(m.revision,0) FROM tracker_records r LEFT JOIN milestones m ON m.id=r.local_id ORDER BY r.issue_key")
 	if e != nil {
 		return out, e
 	}
@@ -199,7 +201,7 @@ func (s *Server) trackerRecords() ([]TrackerRecord, error) {
 	for rows.Next() {
 		var x TrackerRecord
 		var b, c string
-		if e = rows.Scan(&x.ExternalID, &x.ConnectionID, &x.Key, &x.LocalID, &x.URL, &x.Version, &b, &x.State, &x.Error, &c, &x.ProjectID); e != nil {
+		if e = rows.Scan(&x.ExternalID, &x.ConnectionID, &x.Key, &x.LocalID, &x.URL, &x.Version, &b, &x.State, &x.Error, &c, &x.ProjectID, &x.LocalRevision); e != nil {
 			return out, e
 		}
 		json.Unmarshal([]byte(b), &x.Baseline)
@@ -208,6 +210,13 @@ func (s *Server) trackerRecords() ([]TrackerRecord, error) {
 	}
 	return out, rows.Err()
 }
+func (x TrackerRecord) conflictToken() string {
+	if x.State != "conflict" || len(x.Conflicts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(jsonText([]any{x.ExternalID, x.LocalID, x.ProjectID, x.Conflicts}))))
+}
+
 func localFields(m Milestone) map[string]string {
 	return map[string]string{"title": m.Title, "description": m.Description, "planned_date": m.PlannedDate, "completed_date": m.CompletedDate, "status": m.Status, "owner": m.Owner, "version": m.Version}
 }
@@ -661,9 +670,13 @@ func (s *Server) StartTracker(ctx context.Context) <-chan struct{} {
 			case <-ticker.C:
 				s.processTrackerOutbox(ctx)
 				if !time.Now().Before(next) {
-					s.syncTracker(ctx, TrackerConfig{})
+					err := s.syncTracker(ctx, TrackerConfig{})
 					c, _ := s.connectionConfig()
-					next = time.Now().Add(time.Duration(max(30, c.Interval)) * time.Second)
+					delay := time.Duration(max(30, c.Interval)) * time.Second
+					if errors.Is(err, errTrackerStale) {
+						delay = 2 * time.Second
+					}
+					next = time.Now().Add(delay)
 				}
 			}
 		}

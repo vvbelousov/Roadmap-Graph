@@ -84,13 +84,8 @@ func (s *Server) trackerStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	filtered := []TrackerRecord{}
 	for _, x := range records {
-		if x.LocalID != "" {
-			if e = s.db.QueryRow("SELECT revision FROM milestones WHERE id=?", x.LocalID).Scan(&x.LocalRevision); e != nil {
-				fail(w, 500, "Database error")
-				return
-			}
-		}
 		if id == "" || x.ProjectID == id {
+			x.ConflictToken = x.conflictToken()
 			filtered = append(filtered, x)
 		}
 	}
@@ -560,37 +555,31 @@ func (s *Server) unlinkTracker(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) resolveTracker(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Choices  map[string]string `json:"choices"`
-		Revision int64             `json:"revision"`
+		Choices       map[string]string `json:"choices"`
+		Revision      int64             `json:"revision"`
+		ConflictToken string            `json:"conflict_token"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	records, e := s.trackerRecords()
-	if e != nil {
-		fail(w, 500, "Database error")
-		return
-	}
-	var x TrackerRecord
-	for _, v := range records {
-		if v.LocalID == r.PathValue("id") {
-			x = v
-		}
-	}
-	if x.State != "conflict" {
+	id := r.PathValue("id")
+	x, e := s.trackerRecord(id)
+	if e == sql.ErrNoRows || e == nil && x.State != "conflict" {
 		fail(w, 409, "No synchronization conflict")
 		return
 	}
-	g, e := s.graph()
 	if e != nil {
 		fail(w, 500, "Database error")
 		return
 	}
-	var m Milestone
-	for _, v := range g.Milestones {
-		if v.ID == x.LocalID {
-			m = v
-		}
+	m, e := s.trackerMilestone(id)
+	if e != nil {
+		fail(w, 500, "Database error")
+		return
+	}
+	if b.ConflictToken == "" || b.ConflictToken != x.conflictToken() {
+		fail(w, 409, "Tracker conflict changed; review the current values")
+		return
 	}
 	if b.Revision != m.Revision {
 		fail(w, 409, "Entity changed since editing began; reload and review your draft")

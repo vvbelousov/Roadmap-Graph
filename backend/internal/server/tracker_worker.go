@@ -122,6 +122,24 @@ func (s *Server) refreshIssueContext(ctx context.Context, c TrackerConfig, m Mil
 	run.scope.saved = m
 }
 
+// A selection search only depends on the connection and the project's mapping.
+// Local records are loaded after the search returns.
+func (s *Server) trackerSelectionContext(ctx context.Context, c TrackerConfig) context.Context {
+	parent := trackerRunFrom(ctx)
+	if parent == nil {
+		return ctx
+	}
+	run := *parent
+	run.validate = func() error {
+		current, err := s.resolveTrackerConfig(c.ProjectID)
+		if err != nil || jsonText(current) != jsonText(c) {
+			return errTrackerStale
+		}
+		return nil
+	}
+	return context.WithValue(ctx, trackerRunKey{}, &run)
+}
+
 func (s *Server) processTrackerOutbox(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -131,7 +149,10 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 	defer s.trackerRunMu.Unlock()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	ctx = s.trackerContext(ctx)
+	connection, err := s.connectionConfig()
+	if err != nil || !connection.Enabled {
+		return
+	}
 	var cooldown int64
 	s.db.QueryRow("SELECT next_attempt FROM tracker_retry WHERE id='tracker'").Scan(&cooldown)
 	if cooldown > time.Now().Unix() {
@@ -142,7 +163,10 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 		generation                        int64
 		attempts                          int
 	}
-	rows, e := s.db.Query("SELECT id,local_id,kind,project_id,payload,generation,attempts FROM tracker_outbox WHERE attempts<8 AND next_attempt<=? AND error!=? ORDER BY rowid", time.Now().Unix(), errTrackerNeedsReconciliation.Error())
+	rows, e := s.db.Query(`SELECT o.id,o.local_id,o.kind,o.project_id,o.payload,o.generation,o.attempts
+FROM tracker_outbox o JOIN tracker_project_config p ON p.project_id=o.project_id
+WHERE o.attempts<8 AND o.next_attempt<=? AND o.error!=? AND json_extract(p.config,'$.enabled')=1
+ORDER BY o.next_attempt,o.rowid LIMIT 32`, time.Now().Unix(), errTrackerNeedsReconciliation.Error())
 	if e != nil {
 		return
 	}
@@ -165,7 +189,7 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 			continue
 		}
 		// Previous operations can have changed baselines or produced new intents.
-		ctx = s.trackerContext(ctx)
+		opctx := s.trackerContext(ctx)
 		c, err := s.resolveTrackerConfig(op.project)
 		if err != nil || !c.Enabled {
 			continue
@@ -174,7 +198,6 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 			err = s.verifyOutboxContext(c)
 		}
 		started := time.Now()
-		opctx := ctx
 		if err == nil {
 			switch op.kind {
 			case "update":
@@ -187,7 +210,7 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 					err = fmt.Errorf("Targeted upload paused: binding and operation project disagree; review the destination")
 					break
 				}
-				opctx = s.issueContext(ctx, c, m, x)
+				opctx = s.issueContext(opctx, c, m, x)
 				var issue map[string]any
 				issue, err = s.trackerIssue(opctx, c, x.ExternalID)
 				if err == nil {
@@ -203,9 +226,9 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 					err = s.recordFailure(opctx, x, err)
 				}
 			case "publish":
-				err = s.publishPending(ctx, c)
+				err = s.publishPending(opctx, c, op.id)
 			case "links":
-				err = s.outgoingTrackerLinks(ctx, c, op.id, op.payload, op.generation)
+				err = s.outgoingTrackerLinks(opctx, c, op.id, op.payload, op.generation)
 			}
 		}
 		record, _ := s.trackerRecord(op.local)
