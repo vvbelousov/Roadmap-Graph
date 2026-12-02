@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,6 +75,8 @@ func TestTrackerFullLinkReadsStopForConnectionCooldown(t *testing.T) {
 			w.WriteHeader(429)
 			return
 		}
+		// Consume the request body so HTTP/1 observes a client disconnect.
+		_, _ = io.Copy(io.Discard, r.Body)
 		<-r.Context().Done()
 	}))
 	t.Cleanup(remote.Close)
