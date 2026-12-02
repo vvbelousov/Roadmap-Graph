@@ -388,6 +388,9 @@
               onclick={() => run(() => action(`/tracker/milestones/${milestoneID}/relink`))}
             >{t.relink}</button>
           {:else}
+            <button disabled={busy || !data.connection?.enabled || !data.config.enabled}
+              onclick={() => run(() => action(`/tracker/milestones/${milestoneID}/sync`))}
+            >{t.syncMilestone}</button>
             <label>
               <input type="checkbox" bind:checked={excludeOnUnlink} disabled={busy} />
               {t.excludeOnUnlink}

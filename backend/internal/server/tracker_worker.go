@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ type trackerRunKey struct{}
 type trackerRun struct {
 	actor        string
 	epoch        uint64
+	skipEpoch    bool
 	validate     func() error
 	afterRequest func() error
 	requests     *int
@@ -43,6 +45,28 @@ func trackerRunFrom(ctx context.Context) *trackerRun {
 	v, _ := ctx.Value(trackerRunKey{}).(*trackerRun)
 	return v
 }
+
+// Claim fields or link mutations for the affected external IDs. Callers hold writeMu.
+func (s *Server) claimTrackerIssues(ids ...string) bool {
+	for _, id := range ids {
+		if s.trackerIssueGates[id] {
+			return false
+		}
+	}
+	if s.trackerIssueGates == nil {
+		s.trackerIssueGates = map[string]bool{}
+	}
+	for _, id := range ids {
+		s.trackerIssueGates[id] = true
+	}
+	return true
+}
+func (s *Server) releaseTrackerIssues(ids ...string) {
+	for _, id := range ids {
+		delete(s.trackerIssueGates, id)
+	}
+}
+
 func (s *Server) trackerNetwork(ctx context.Context, call func() error) error {
 	run := trackerRunFrom(ctx)
 	if run == nil {
@@ -50,6 +74,13 @@ func (s *Server) trackerNetwork(ctx context.Context, call func() error) error {
 	} // read-only helpers and isolated tests
 	if e := s.validateTrackerRun(run); e != nil {
 		return e
+	}
+	var retryAt int64
+	if err := s.db.QueryRow("SELECT next_attempt FROM tracker_retry WHERE id='tracker'").Scan(&retryAt); err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if retryAt > time.Now().Unix() {
+		return trackerHTTPError{Code: 429, RetryAt: retryAt}
 	}
 	if run.actor != "" {
 		if err := s.setAuditActor("system"); err != nil {
@@ -257,6 +288,9 @@ ORDER BY o.next_attempt,o.rowid LIMIT ?`, time.Now().Unix(), errTrackerNeedsReco
 					err = fmt.Errorf("Targeted upload paused: binding and operation project disagree; review the destination")
 					break
 				}
+				if !s.claimTrackerIssues(x.ExternalID) {
+					continue
+				}
 				opctx = s.issueContext(opctx, c, m, x)
 				if attempted != nil {
 					attempted[x.ExternalID] = true
@@ -275,6 +309,7 @@ ORDER BY o.next_attempt,o.rowid LIMIT ?`, time.Now().Unix(), errTrackerNeedsReco
 				} else if !errors.Is(err, errTrackerStale) {
 					err = s.recordFailure(opctx, x, err)
 				}
+				s.releaseTrackerIssues(x.ExternalID)
 			case "publish":
 				err = s.publishPending(opctx, c, op.id)
 			case "links":

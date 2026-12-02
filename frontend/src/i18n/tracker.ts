@@ -119,6 +119,7 @@ export const trackerEn = {
   sending: "Sending to Tracker…",
   nextRetry: "Next retry",
   sync: "Synchronize",
+  syncMilestone: "Synchronize this milestone",
   retry: "Reset failed operations for retry",
   state: "Synchronization",
   syncConflict: "Synchronization conflict",
@@ -290,6 +291,7 @@ export const trackerRu: typeof trackerEn = {
   sending: "Отправка в Трекер…",
   nextRetry: "Следующий повтор",
   sync: "Синхронизировать",
+  syncMilestone: "Синхронизировать эту веху",
   retry: "Сбросить ошибки для повтора",
   state: "Синхронизация",
   syncConflict: "Конфликт синхронизации",
@@ -345,6 +347,13 @@ export const trackerRu: typeof trackerEn = {
 
 // Backend diagnostics remain stable for API clients; translate them at the UI boundary.
 const messagesRu: Record<string, string> = {
+  "Milestone has no active Tracker binding": "У вехи нет активной привязки к Трекеру",
+  "A milestone synchronization is already in progress; try again shortly":
+    "Идёт синхронизация вехи. Повторите попытку чуть позже",
+  "Local data changed during milestone synchronization; try again":
+    "Данные вехи изменились во время синхронизации. Повторите попытку",
+  "Cannot synchronize this milestone; check Tracker connection and status":
+    "Не удалось синхронизировать веху. Проверьте подключение и статус Трекера",
   "Enter a Tracker issue key or a tracker.yandex.ru URL":
     "Укажите ключ задачи или ссылку tracker.yandex.ru",
   "Local data changed while looking up the Tracker issue; try again":
