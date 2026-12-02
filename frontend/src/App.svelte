@@ -1265,6 +1265,7 @@
               {lang}
               {projects}
               milestoneID={current.id}
+              milestoneURL={current.external_url}
               projectID={current.project_id}
               projectName={projectMap.get(current.project_id)?.name || ""}
               onchange={async () => {

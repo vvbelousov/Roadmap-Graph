@@ -127,6 +127,10 @@ export const trackerEn = {
   excludeOnUnlink: "Exclude from future imports",
   excludedFromImport: "Excluded from imports",
   relink: "Link again",
+  issueReference: "Tracker issue key or URL",
+  linkExisting: "Link existing issue",
+  linkExistingHint: "On the first synchronization, mapped fields are pulled from the issue.",
+  linkExistingDone: "Issue linked. Awaiting synchronization.",
   mappingHint:
     "Unmapped fields remain local. Read-only mapped fields must be changed in Tracker or unlinked first.",
   destination: "Destination queue",
@@ -291,6 +295,10 @@ export const trackerRu: typeof trackerEn = {
   excludeOnUnlink: "Исключить из будущих импортов",
   excludedFromImport: "Исключено из импорта",
   relink: "Привязать снова",
+  issueReference: "Ключ или URL задачи Трекера",
+  linkExisting: "Привязать существующую задачу",
+  linkExistingHint: "При первой синхронизации значения сопоставленных полей загрузятся из задачи.",
+  linkExistingDone: "Задача привязана. Ожидает синхронизации.",
   mappingHint:
     "Ненастроенные поля остаются локальными. Поля только для чтения меняются в Трекере или после отключения связи.",
   destination: "Очередь назначения",
@@ -331,6 +339,22 @@ export const trackerRu: typeof trackerEn = {
 
 // Backend diagnostics remain stable for API clients; translate them at the UI boundary.
 const messagesRu: Record<string, string> = {
+  "Enter a Tracker issue key or a tracker.yandex.ru URL":
+    "Укажите ключ задачи или ссылку tracker.yandex.ru",
+  "Local data changed while looking up the Tracker issue; try again":
+    "Данные изменились во время поиска задачи. Повторите попытку",
+  "Tracker issue was not found or is inaccessible":
+    "Задача не найдена или недоступна",
+  "Cannot look up the Tracker issue; check the connection and try again":
+    "Не удалось получить задачу. Проверьте подключение и повторите попытку",
+  "Tracker returned an incomplete issue identity":
+    "Трекер вернул неполные данные задачи",
+  "Milestone already has a Tracker binding or publication in progress":
+    "У вехи уже есть привязка или незавершённая публикация",
+  "Tracker issue belongs to another milestone or project":
+    "Задача связана с другой вехой или проектом",
+  "Tracker issue has publication history that requires recovery":
+    "Для этой задачи нужно восстановить предыдущую публикацию",
   "Issue is excluded from imports": "Задача исключена из импорта",
   "No restorable Tracker binding in this project, or publication recovery is required":
     "В этом проекте нет привязки для восстановления или нужно восстановить публикацию",

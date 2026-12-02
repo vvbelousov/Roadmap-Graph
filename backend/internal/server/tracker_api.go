@@ -64,6 +64,7 @@ func (s *Server) trackerRoutes() {
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/publish", s.publishTracker)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/unlink", s.unlinkTracker)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/relink", s.relinkTracker)
+	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/link", s.linkExistingTracker)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/recover", s.recoverPublication)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/resolve", s.resolveTracker)
 }

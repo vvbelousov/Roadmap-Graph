@@ -11,6 +11,7 @@
     onconnection = () => {},
     onDirtyChange = (_dirty: boolean) => {},
     milestoneID = "",
+    milestoneURL = "",
     onchange = () => {},
   }: {
     api: (path: string, method?: string, body?: any) => Promise<any>;
@@ -21,6 +22,7 @@
     onconnection?: () => void;
     onDirtyChange?: (dirty: boolean) => void;
     milestoneID?: string;
+    milestoneURL?: string;
     onchange?: () => void | Promise<void>;
   } = $props();
   let t = $derived(lang === "ru" ? trackerRu : trackerEn);
@@ -78,10 +80,12 @@
     data?.publications?.find((p: any) => p.local_id === milestoneID),
   );
   let excludeOnUnlink = $state(false);
+  let issueReference = $state("");
   $effect(() => {
     milestoneID;
     choices = {};
     excludeOnUnlink = false;
+    issueReference = /^https:\/\/tracker\.yandex\.ru\//i.test(milestoneURL) ? milestoneURL : "";
   });
   let refreshSequence = 0;
   async function refresh(initial = false) {
@@ -205,6 +209,12 @@
   async function action(path: string, body: any = {}) {
     await api(path, "POST", body);
     await onchange();
+  }
+  async function linkExistingIssue() {
+    await action(`/tracker/milestones/${milestoneID}/link`, {
+      issue: issueReference.trim(),
+    });
+    message = t.linkExistingDone;
   }
   async function unlink() {
     await action(`/tracker/milestones/${milestoneID}/unlink`, {
@@ -400,6 +410,15 @@
             </ul>
           </details>
         {:else if config.enabled}
+          {#if !publication && !pending.length}
+            <label>
+              {t.issueReference}
+              <input bind:value={issueReference} disabled={busy} placeholder="PROJECT-123" />
+            </label>
+            <p class="hint">{t.linkExistingHint}</p>
+            <button disabled={busy || !issueReference.trim()}
+              onclick={() => run(linkExistingIssue)}>{t.linkExisting}</button>
+          {/if}
           <label
             >{t.destination}<select bind:value={destination}
               >{#each config.selections as s, i}{#if s.queue}<option

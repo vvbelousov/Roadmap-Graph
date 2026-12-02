@@ -138,6 +138,14 @@ func (f *fakeTracker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := parts[2]
+	if f.issues[id] == nil && r.Method == "GET" && len(parts) == 3 {
+		for stableID, candidate := range f.issues {
+			if candidate["key"] == id {
+				id = stableID
+				break
+			}
+		}
+	}
 	if code := f.denied[id]; code > 0 {
 		w.WriteHeader(code)
 		return

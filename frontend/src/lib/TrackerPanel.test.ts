@@ -49,6 +49,35 @@ const projects = [
   },
 ];
 describe("Tracker UI", () => {
+  it("uses the milestone URL to link an existing issue", async () => {
+    const data = state();
+    data.config.enabled = true;
+    const url = "https://tracker.yandex.ru/ADPG-5670";
+    const api = vi.fn(async (path: string) => {
+      if (path === "/tracker/milestones/m1/link") {
+        data.records = [{
+          local_id: "m1",
+          issue_key: "ADPG-5670",
+          url,
+          state: "pending_reconcile",
+        }];
+      }
+      return structuredClone(data);
+    });
+    render(TrackerPanel, {
+      props: {
+        api, lang: "en", projectID: "p1", milestoneID: "m1",
+        milestoneURL: url,
+      },
+    });
+    const issue = await screen.findByLabelText<HTMLInputElement>("Tracker issue key or URL");
+    expect(issue.value).toBe(url);
+    await fireEvent.click(screen.getByRole("button", { name: "Link existing issue" }));
+    expect(api).toHaveBeenCalledWith("/tracker/milestones/m1/link", "POST", { issue: url });
+    expect((await screen.findByRole("link", { name: /ADPG-5670/ })).getAttribute("href")).toBe(url);
+    expect(screen.queryByRole("button", { name: "Link existing issue" })).toBeNull();
+  });
+
   it("explains an issue key used as a queue in Russian", async () => {
     const data = state();
     data.last_error =
