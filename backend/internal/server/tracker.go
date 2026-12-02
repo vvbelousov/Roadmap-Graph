@@ -369,7 +369,7 @@ func enqueue(tx *sql.Tx, id, kind, payload string) error {
 	if e = tx.QueryRow("SELECT json_extract(config,'$.org_header') || ':' || json_extract(config,'$.org_id') FROM tracker_connection WHERE id='tracker'").Scan(&organization); e != nil && e != sql.ErrNoRows {
 		return e
 	}
-	_, e = tx.Exec("INSERT INTO tracker_outbox(id,local_id,kind,payload,project_id,context_hash,organization) VALUES(?,?,?,?,?,?,?) ON CONFLICT(local_id,kind) DO UPDATE SET generation=tracker_outbox.generation+1,payload=CASE WHEN excluded.kind='links' THEN json_patch(tracker_outbox.payload,excluded.payload) ELSE tracker_outbox.payload END", token(), id, kind, payload, project, context, organization)
+	_, e = tx.Exec("INSERT INTO tracker_outbox(id,local_id,kind,payload,project_id,context_hash,organization) VALUES(?,?,?,?,?,?,?) ON CONFLICT(local_id,kind) DO UPDATE SET generation=tracker_outbox.generation+1,payload=CASE WHEN excluded.kind='links' AND tracker_outbox.payload!='{}' THEN json_patch(tracker_outbox.payload,excluded.payload) ELSE tracker_outbox.payload END,error=CASE WHEN tracker_outbox.error=? THEN '' ELSE tracker_outbox.error END", token(), id, kind, payload, project, context, organization, errTrackerNeedsReconciliation.Error())
 	return e
 }
 func (s *Server) fingerprint(projectID string) (string, error) {

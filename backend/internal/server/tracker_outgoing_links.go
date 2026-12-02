@@ -12,7 +12,7 @@ import (
 func (s *Server) outgoingTrackerLinks(ctx context.Context, c TrackerConfig, opID, payload string, generation int64) error {
 	var keys map[string]bool
 	if json.Unmarshal([]byte(payload), &keys) != nil || len(keys) == 0 {
-		return fmt.Errorf("Dependency upload paused: legacy operation requires manual incoming reconciliation")
+		return errTrackerNeedsReconciliation
 	}
 	ordered := make([]string, 0, len(keys))
 	for key := range keys {
@@ -32,6 +32,16 @@ func (s *Server) outgoingTrackerLinks(ctx context.Context, c TrackerConfig, opID
 			ec, e := s.resolveTrackerConfig(x.ProjectID)
 			if e != nil || !ec.Enabled {
 				return fmt.Errorf("Dependency upload paused: endpoint project disabled")
+			}
+			hasQueue := false
+			for _, selection := range ec.Selections {
+				if selection.Query == "" && selection.Queue != "" {
+					hasQueue = true
+					break
+				}
+			}
+			if !hasQueue {
+				return errTrackerNeedsReconciliation
 			}
 			locals[x.ExternalID] = id
 			scope[id] = x.ExternalID
@@ -80,9 +90,12 @@ func (s *Server) outgoingTrackerLinks(ctx context.Context, c TrackerConfig, opID
 			if e != nil {
 				return e
 			}
-			in, _ := targetedTrackerSelection(configs[id], issue)
+			in, reason := targetedTrackerSelection(configs[id], issue)
+			if !in && reason != "" {
+				return errTrackerNeedsReconciliation
+			}
 			if !in {
-				return fmt.Errorf("Dependency upload paused: endpoint outside queue selection; use manual reconciliation to verify query selections")
+				return fmt.Errorf("Dependency upload paused: endpoint outside the configured queue selections")
 			}
 		}
 		remote, _, e := s.remoteEdges(ctx, c, locals)
@@ -96,6 +109,15 @@ func (s *Server) outgoingTrackerLinks(ctx context.Context, c TrackerConfig, opID
 		r, exists := remote[key]
 		desired := local > 0
 		if desired != exists {
+			var baseline bool
+			if e = s.db.QueryRow("SELECT COALESCE((SELECT baseline FROM tracker_edges WHERE edge_key=?),0)", key).Scan(&baseline); e != nil {
+				return e
+			}
+			if desired == baseline {
+				// The remote side changed while the local intent reverted to its
+				// baseline. Incoming reconciliation owns applying that change.
+				return errTrackerNeedsReconciliation
+			}
 			if desired {
 				_, e = s.trackerRequest(ctx, c, "POST", issuePath(scope[ownerLocal])+"/links", map[string]string{"relationship": mapping.Relationship, "issue": scope[otherEndpoint(d, ownerLocal)]}, nil)
 			} else {

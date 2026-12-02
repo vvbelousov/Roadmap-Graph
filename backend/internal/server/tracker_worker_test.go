@@ -216,10 +216,19 @@ func TestTargetedSelectionSafety(t *testing.T) {
 	if x.State != "out_of_scope" || !strings.Contains(x.Error, "manual synchronization") {
 		t.Fatalf("query not paused: %+v", x)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.patches != 0 || len(f.requests) != 1 || strings.Contains(jsonText(f.requests), "_search") {
 		t.Fatalf("unsafe query requests: %v", f.requests)
+	}
+	f.resetRequests()
+	c.s.processTrackerOutbox(context.Background())
+	if len(f.requests) != 0 {
+		t.Fatalf("deferred issue was retried by targeted worker: %v", f.requests)
+	}
+	if e := c.s.syncTracker(context.Background(), cfg); e != nil {
+		t.Fatal(e)
+	}
+	if f.patches != 1 || f.issues["1"]["summary"] != "query change" {
+		t.Fatalf("verified query member did not sync: %v", f.requests)
 	}
 }
 
@@ -384,5 +393,65 @@ func TestManualSynchronizationCoalesces(t *testing.T) {
 	}
 	if len(c.s.trackerManual) != 1 {
 		t.Fatalf("redundant manual runs: %d", len(c.s.trackerManual))
+	}
+}
+
+func TestTargetedLinksLeaveFullReconciliationEligible(t *testing.T) {
+	for _, mode := range []string{"legacy", "query", "mixed query", "reverted edit"} {
+		t.Run(mode, func(t *testing.T) {
+			c, f, cfg := trackerSetup(t)
+			if mode == "query" {
+				cfg.Selections[0].Queue = ""
+				cfg.Selections[0].Query = "Queue: CORE"
+				saveTestTracker(c, cfg, 200)
+			}
+			if mode == "mixed query" {
+				cfg.Selections[0].Queue = "OTHER"
+				cfg.Selections = append(cfg.Selections, TrackerSelection{ID: "query-selection", Query: "Queue: CORE"})
+				saveTestTracker(c, cfg, 200)
+			}
+			f.add("1", "first")
+			f.add("2", "second")
+			f.add("3", "third")
+			importTracker(t, c)
+			a, b := localByExternal(t, c.s, "1"), localByExternal(t, c.s, "2")
+			d := edge(c, a, b, "requires", 201)
+			switch mode {
+			case "legacy":
+				if _, e := c.s.db.Exec("UPDATE tracker_outbox SET payload='{}' WHERE kind='links'"); e != nil {
+					t.Fatal(e)
+				}
+				edge(c, a, localByExternal(t, c.s, "3"), "requires", 201)
+			case "reverted edit":
+				c.expect("DELETE", "/api/dependencies/"+d.ID, "", 204)
+				f.links["1"] = [3]string{"1", "2", "depends"}
+			}
+			f.resetRequests()
+			c.s.processTrackerOutbox(context.Background())
+			var attempts int
+			var due int64
+			if e := c.s.db.QueryRow("SELECT attempts,next_attempt FROM tracker_outbox WHERE kind='links'").Scan(&attempts, &due); e != nil || attempts != 0 || due != 0 {
+				t.Fatalf("full reconciliation blocked: attempts=%d due=%d err=%v", attempts, due, e)
+			}
+			if (mode == "legacy" || mode == "query") && len(f.requests) != 0 {
+				t.Fatalf("targeted worker touched Tracker: %v", f.requests)
+			}
+			f.resetRequests()
+			c.s.processTrackerOutbox(context.Background())
+			if len(f.requests) != 0 {
+				t.Fatalf("deferred links were retried by the targeted worker: %v", f.requests)
+			}
+			if e := c.s.syncTracker(context.Background(), cfg); e != nil {
+				t.Fatal(e)
+			}
+			want := 1
+			if mode == "legacy" {
+				want = 2
+			}
+			g, e := c.s.graph()
+			if e != nil || len(f.links) != want || len(g.Dependencies) != want {
+				t.Fatalf("link reconciliation failed: remote=%v local=%+v err=%v", f.links, g.Dependencies, e)
+			}
+		})
 	}
 }

@@ -10,6 +10,7 @@ import (
 )
 
 var errTrackerStale = errors.New("local Tracker context changed during request; reconciliation will retry")
+var errTrackerNeedsReconciliation = errors.New("upload deferred to periodic or manual Tracker reconciliation")
 
 type trackerRunKey struct{}
 type trackerRun struct {
@@ -141,7 +142,7 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 		generation                        int64
 		attempts                          int
 	}
-	rows, e := s.db.Query("SELECT id,local_id,kind,project_id,payload,generation,attempts FROM tracker_outbox WHERE attempts<8 AND next_attempt<=? ORDER BY rowid", time.Now().Unix())
+	rows, e := s.db.Query("SELECT id,local_id,kind,project_id,payload,generation,attempts FROM tracker_outbox WHERE attempts<8 AND next_attempt<=? AND error!=? ORDER BY rowid", time.Now().Unix(), errTrackerNeedsReconciliation.Error())
 	if e != nil {
 		return
 	}
@@ -157,6 +158,11 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 	for _, op := range ops {
 		if ctx.Err() != nil {
 			return
+		}
+		// A previous operation or local write can invalidate this batch snapshot.
+		var current int
+		if e := s.db.QueryRow("SELECT count(*) FROM tracker_outbox WHERE id=? AND generation=? AND attempts=? AND next_attempt<=?", op.id, op.generation, op.attempts, time.Now().Unix()).Scan(&current); e != nil || current != 1 {
+			continue
 		}
 		// Previous operations can have changed baselines or produced new intents.
 		ctx = s.trackerContext(ctx)
@@ -202,9 +208,16 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 				err = s.outgoingTrackerLinks(ctx, c, op.id, op.payload, op.generation)
 			}
 		}
-		run := trackerRunFrom(opctx)
 		record, _ := s.trackerRecord(op.local)
-		if err == nil && (record.State == "out_of_scope" || record.State == "error") {
+		if errors.Is(err, errTrackerNeedsReconciliation) || (err == nil && op.kind == "update" && record.State == "out_of_scope") {
+			// Charging a targeted retry would also block full reconciliation.
+			if _, e := s.db.Exec("UPDATE tracker_outbox SET error=? WHERE id=? AND generation=?", errTrackerNeedsReconciliation.Error(), op.id, op.generation); e != nil {
+				slog.ErrorContext(ctx, "Cannot defer Tracker upload", "error", e)
+			}
+			continue
+		}
+		run := trackerRunFrom(opctx)
+		if err == nil && record.State == "error" {
 			s.db.Exec("UPDATE tracker_outbox SET next_attempt=? WHERE id=? AND generation=? AND attempts=0", time.Now().Add(time.Duration(max(30, c.Interval))*time.Second).Unix(), op.id, op.generation)
 		}
 		slog.InfoContext(ctx, "Tracker outgoing operation", "kind", op.kind, "project_id", op.project, "local_id", op.local, "external_id", record.ExternalID, "conflicts", len(record.Conflicts), "attempt", op.attempts+1, "duration_ms", time.Since(started).Milliseconds(), "remote_requests", *run.requests, "retry", err != nil, "stale", errors.Is(err, errTrackerStale))

@@ -188,9 +188,11 @@ union of configured selections. **Query-only membership cannot be established by
 GET.** Targeted uploads for those issues pause as `out_of_scope` with an actionable
 message. Use manual synchronization (which searches and verifies the selection) or
 an explicit queue selection. There is no implicit broad-search fallback in the
-outbox worker. Legacy pending dependency operations without affected keys similarly
-require manual reconciliation once. New dependency intents retain affected keys,
-including removals, and fetch links only for their required endpoints. Ordinary
+outbox worker. Legacy dependency intents without affected keys and dependencies
+that require a query to establish membership are also deferred to periodic or manual
+reconciliation. Deferral does not consume an attempt or delay full reconciliation.
+New dependency intents retain affected keys, including removals, and fetch links only
+for their required endpoints. Ordinary
 field edits never initiate project-wide dependency reconciliation.
 
 Periodic and manual synchronization remain separate project reconciliation paths:
