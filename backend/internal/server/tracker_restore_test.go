@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,12 +23,15 @@ func TestTrackerBackupRestore(t *testing.T) {
 			disputed := localByExternal(t, c.s, "3")
 			editTrackerTitle(c, disputed.ID, "Local conflict")
 			disputed = localByExternal(t, c.s, "3")
+			fake.mu.Lock()
 			fake.issues["3"]["summary"] = "Remote conflict"
+			remote := maps.Clone(fake.issues["3"])
+			fake.mu.Unlock()
 			record, err := c.s.trackerRecord(disputed.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := c.s.reconcileIssue(context.Background(), cfg, disputed, record, fake.issues["3"], true); err != nil {
+			if err := c.s.reconcileIssue(context.Background(), cfg, disputed, record, remote, true); err != nil {
 				t.Fatal(err)
 			}
 			record, err = c.s.trackerRecord(disputed.ID)
@@ -51,9 +55,15 @@ func TestTrackerBackupRestore(t *testing.T) {
 			if err := db.QueryRow("SELECT id FROM tracker_outbox WHERE local_id=? AND kind='publish'", publication.ID).Scan(&publicationID); err != nil {
 				t.Fatal(err)
 			}
+			fake.mu.Lock()
 			fake.loseCreate = true
-			if err := c.s.publishPending(context.Background(), cfg, publicationID); err == nil || fake.creates != 1 {
-				t.Fatalf("expected a lost response after remote creation: %v, creates=%d", err, fake.creates)
+			fake.mu.Unlock()
+			publishErr := c.s.publishPending(context.Background(), cfg, publicationID)
+			fake.mu.Lock()
+			creates := fake.creates
+			fake.mu.Unlock()
+			if publishErr == nil || creates != 1 {
+				t.Fatalf("expected a lost response after remote creation: %v, creates=%d", publishErr, creates)
 			}
 			due := time.Now().Add(time.Hour).Unix()
 			if _, err := db.Exec("UPDATE tracker_outbox SET next_attempt=? WHERE kind='publish'", due); err != nil {
@@ -140,8 +150,11 @@ func TestTrackerBackupRestore(t *testing.T) {
 			retryTestTracker(c)
 			syncOK(t, c.s, cfg)
 			syncOK(t, c.s, cfg)
-			if fake.creates != 1 || fake.linkCreates != 1 || fake.issues["1"]["summary"] != "Restored edit" {
-				t.Fatalf("unexpected replay: creates=%d links=%d title=%v", fake.creates, fake.linkCreates, fake.issues["1"]["summary"])
+			fake.mu.Lock()
+			creates, links, title := fake.creates, fake.linkCreates, fake.issues["1"]["summary"]
+			fake.mu.Unlock()
+			if creates != 1 || links != 1 || title != "Restored edit" {
+				t.Fatalf("unexpected replay: creates=%d links=%d title=%v", creates, links, title)
 			}
 			if err := restored.QueryRow("SELECT state FROM tracker_publications WHERE id=?", publicationID).Scan(&state); err != nil || state != "bound" {
 				t.Fatalf("publication did not bind after retry: %q, %v", state, err)
