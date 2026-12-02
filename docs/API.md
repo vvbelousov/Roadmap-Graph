@@ -168,3 +168,23 @@ is conservatively treated as uncertain. Existing connection identity is copied
 only when present; operations without an identifiable organization pause for
 review. Migration never contacts Tracker. Upgrade API clients together with the
 backend: unversioned edits are intentionally rejected.
+
+
+## Scenarios, activity and graph files
+
+- `POST /api/scenarios/preview` accepts `name` and `changes`, an array of
+  `{milestone_id, planned_date}` objects. It returns reviewed dates, new,
+  cleared and changed conflicts, and a `preview_token`.
+- `POST /api/scenarios/apply` accepts the same payload plus its
+  `preview_token`. A changed graph or draft receives HTTP 409. Applying is
+  transactional across milestone revisions, audit and Tracker outbox entries.
+- `GET /api/graph/export` downloads `{version: 1, graph: {projects, milestones,
+  dependencies}}`. `POST /api/graph/import` accepts the same format (32 MiB
+  maximum) into an empty workspace without Tracker bindings or journal history.
+  Import validates references and cycles and is atomic.
+- `GET /api/audit` returns the latest 100 graph mutations, newest first. Pass
+  `before=<id>` to page through older events. Each entry contains an actor,
+  action, resource, resource ID and timestamp.
+- `GET /api/auth/session` includes `named_login` and the authenticated username.
+  When named mode is enabled, `POST /api/auth/login` requires `username` alongside
+  the password. Shared mode accepts the existing password-only request.

@@ -10,7 +10,7 @@ export ROADMAP_STATIC="$PWD/frontend/dist"
 export ROADMAP_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
 export ROADMAP_COOKIE_SECURE=false ROADMAP_DEMO=false
 export ROADMAP_TEST_URL="http://$ROADMAP_ADDR" ROADMAP_TEST_PASSWORD="$ROADMAP_PASSWORD"
-unset ROADMAP_TRACKER_TOKEN
+unset ROADMAP_TRACKER_TOKEN ROADMAP_USERS_FILE
 
 backend/roadmap > "$state/server.log" 2>&1 &
 server_pid=$!
@@ -23,7 +23,7 @@ trap cleanup EXIT
 
 for ((attempt=0; attempt<80; attempt++)); do
   if curl --noproxy '*' -fsS "$ROADMAP_TEST_URL/healthz" >/dev/null 2>&1; then
-    npm --prefix frontend run test:e2e
+    npm --prefix frontend run test:e2e -- "$@"
     exit
   fi
   if ! kill -0 "$server_pid" 2>/dev/null; then break; fi

@@ -30,7 +30,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
-	app, e := server.New(db, server.Config{Password: os.Getenv("ROADMAP_PASSWORD"), StaticDir: env("ROADMAP_STATIC", "../frontend/dist"), SecureCookie: env("ROADMAP_COOKIE_SECURE", "true") != "false", Demo: env("ROADMAP_DEMO", "false") == "true"})
+	app, e := server.New(db, server.Config{Password: os.Getenv("ROADMAP_PASSWORD"), UsersFile: os.Getenv("ROADMAP_USERS_FILE"), StaticDir: env("ROADMAP_STATIC", "../frontend/dist"), SecureCookie: env("ROADMAP_COOKIE_SECURE", "true") != "false", Demo: env("ROADMAP_DEMO", "false") == "true"})
 	if e != nil {
 		slog.Error("configuration failed", "error", e)
 		os.Exit(1)

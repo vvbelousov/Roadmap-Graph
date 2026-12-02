@@ -6,7 +6,7 @@ state=$(mktemp -d)
 project="roadmap-verify-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 export ROADMAP_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
 export ROADMAP_COOKIE_SECURE=false ROADMAP_DEMO=false
-unset ROADMAP_BIND_IP ROADMAP_TRACKER_TOKEN
+unset ROADMAP_BIND_IP ROADMAP_TRACKER_TOKEN ROADMAP_USERS_FILE
 compose=(docker compose --env-file /dev/null --project-name "$project")
 base=http://127.0.0.1:8080
 cleanup() {

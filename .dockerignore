@@ -7,3 +7,5 @@
 **/playwright-report
 frontend/dist
 backend/roadmap
+
+roadmap-users.json

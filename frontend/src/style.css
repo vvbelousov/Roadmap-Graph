@@ -1410,3 +1410,47 @@ dialog .form-grid > label {
 .project-integration-settings .tracker-panel {
   max-width: none;
 }
+
+.milestone:focus-visible {
+  outline: none;
+}
+.milestone:focus-visible > circle:nth-of-type(2) {
+  stroke: var(--text);
+  stroke-width: 4px;
+}
+.planning-panel {
+  min-width: 0;
+  overflow-x: auto;
+}
+.planning-panel fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.planning-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin-bottom: 12px;
+}
+.planning-panel table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-block: 16px;
+}
+.planning-panel th, .planning-panel td {
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 10px;
+}
+
+.dependency {
+  stroke: #8a98b6;
+  stroke-width: 1.75px;
+  opacity: .26;
+}
+.dependency[data-highlighted="true"] {
+  stroke: var(--edge-color);
+  opacity: .95;
+}

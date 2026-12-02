@@ -25,7 +25,7 @@ def main():
         database = Path(directory) / 'roadmap.db'
         env = {**os.environ, 'ROADMAP_ADDR': f'127.0.0.1:{port}',
                'ROADMAP_PASSWORD': password, 'ROADMAP_DB': str(database),
-               'ROADMAP_COOKIE_SECURE': 'false', 'ROADMAP_DEMO': 'false',
+               'ROADMAP_COOKIE_SECURE': 'false', 'ROADMAP_DEMO': 'false', 'ROADMAP_USERS_FILE': '',
                'ROADMAP_STATIC': str(ROOT / 'frontend/dist')}
         client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         csrf = ''

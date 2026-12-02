@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { layoutTimeline, markerNeighbor } from "./lib/timeline";
   import { en, ru } from "./i18n";
+  import ScenarioPanel from "./lib/ScenarioPanel.svelte";
+  import WorkspaceData from "./lib/WorkspaceData.svelte";
   import TrackerPanel from "./lib/TrackerPanel.svelte";
   import TrackerConnection from "./lib/TrackerConnection.svelte";
   import { trackerEn, trackerRu } from "./i18n/tracker";
   import {
-    chain,
+    dependencyIndex,
+    indexedChain,
     edgePath,
     timelineScale,
     utc,
@@ -37,6 +41,9 @@
     isDemo = $state(false),
     password = $state(""),
     error = $state("");
+  let namedLogin = $state(false), username = $state(""), actor = $state("");
+  let scenario = $state({ name: "", changes: [] as { milestone_id: string; planned_date: string }[] });
+  let scenarioLabel = $derived(lang === "ru" ? "Сценарии" : "Scenarios");
   let conflicts = $derived(localConflicts(graph.milestones, graph.dependencies));
   let hidden = $state<string[]>([]),
     status = $state(""),
@@ -63,9 +70,7 @@
     viewWidth = $state(900),
     scroller = $state<HTMLDivElement>(null!),
     dialog = $state<HTMLDialogElement>(null!);
-  let whatDate = $state(""),
-    simulation = $state(false),
-    impact = $state<{ direct: string[]; transitive: string[] }>({
+  let impact = $state<{ direct: string[]; transitive: string[] }>({
       direct: [],
       transitive: [],
     });
@@ -85,15 +90,13 @@
       "migration",
       "custom",
     ];
-  const date = (s: string) =>
-    s
-      ? new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "en-GB", {
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-          timeZone: "UTC",
-        }).format(utc(s))
-      : "—";
+  let dateFormat = $derived(new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "en-GB", {
+    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+  }));
+  let tickFormat = $derived(new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "en-GB", {
+    month: "short", year: "numeric", timeZone: "UTC",
+  }));
+  const date = (s: string) => s ? dateFormat.format(utc(s)) : "—";
   let projects = $derived(
     [...graph.projects].sort((a, b) => a.sort_order - b.sort_order),
   );
@@ -103,24 +106,27 @@
   let conflictIDs = $derived(
     new Set(conflicts.map((c) => c.dependent_milestone_id)),
   );
+  let visibleIDs = $derived(new Set(visibleProjects.map(p => p.id)));
+  let queryText = $derived(query.toLowerCase());
   let milestones = $derived(
     graph.milestones.filter(
       (m) =>
-        visibleProjects.some((p) => p.id === m.project_id) &&
+        visibleIDs.has(m.project_id) &&
         (!status || m.status === status) &&
         (!kind || m.milestone_type === kind) &&
         (!query ||
           `${m.title} ${m.version} ${m.description}`
             .toLowerCase()
-            .includes(query.toLowerCase())) &&
+            .includes(queryText)) &&
         (!onlyConflicts || conflictIDs.has(m.id)),
     ),
   );
   let byID = $derived(new Map(graph.milestones.map((m) => [m.id, m]))),
     projectMap = $derived(new Map(projects.map((p) => [p.id, p])));
+  let adjacency = $derived(dependencyIndex(graph.dependencies));
   let active = $derived(hovered || selected),
     connected = $derived(
-      active ? chain(active, graph.dependencies) : new Set<string>(),
+      active ? indexedChain(active, adjacency) : new Set<string>(),
     ),
     current = $derived(byID.get(selected));
   let dates = $derived(graph.milestones.map((m) => m.planned_date).sort()),
@@ -147,45 +153,29 @@
       ) + 180,
     ),
   );
-  let scale = $derived(timelineScale(start, end, width)),
-    height = $derived(Math.max(440, visibleProjects.length * 118 + 90));
+  let scale = $derived(timelineScale(start, end, width));
+  let layout = $derived(layoutTimeline(visibleProjects, milestones, date => scale(utc(date)), width));
+  let height = $derived(layout.height);
   let ticks = $derived(scale.ticks(Math.max(4, Math.floor(width / 110))));
-  let rendered = $derived(
-    new Map(
-      milestones.map((m) => [
-        m.id,
-        {
-          x: scale(utc(m.planned_date)),
-          y: 68 + visibleProjects.findIndex((p) => p.id === m.project_id) * 118,
-        },
-      ]),
-    ),
-  );
+  let rendered = $derived(layout.positions);
+  let focusedMarker = $state("");
+  let tabMarker = $derived(rendered.has(focusedMarker) ? focusedMarker : rendered.keys().next().value);
+  function markerKey(e: KeyboardEvent, marker: Milestone) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      void choose(marker);
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const next = markerNeighbor(e.key, marker, visibleProjects, layout.groups);
+    if (next) scroller.querySelector<SVGGElement>(`[data-id="${CSS.escape(next.id)}"]`)?.focus();
+  }
   let edges = $derived(
     graph.dependencies.filter(
       (e) =>
         rendered.has(e.prerequisite_milestone_id) &&
         rendered.has(e.dependent_milestone_id),
-    ),
-  );
-  let simConflicts = $derived(
-    current && simulation
-      ? localConflicts(
-          graph.milestones.map((m) =>
-            m.id === current.id ? { ...m, planned_date: whatDate } : m,
-          ),
-          graph.dependencies,
-        )
-      : [],
-  );
-  let newConflicts = $derived(
-    simConflicts.filter(
-      (c) =>
-        !conflicts.some(
-          (o) =>
-            o.prerequisite_milestone_id === c.prerequisite_milestone_id &&
-            o.dependent_milestone_id === c.dependent_milestone_id,
-        ),
     ),
   );
   $effect(() => {
@@ -239,6 +229,8 @@
     try {
       const s = await api("/auth/session");
       authenticated = s.authenticated;
+      namedLogin = !!s.named_login;
+      actor = s.username || "";
       csrf = s.csrf_token || "";
       if (authenticated) await load();
     } catch (e) {
@@ -270,7 +262,8 @@
   async function login() {
     error = "";
     try {
-      const s = await api("/auth/login", "POST", { password });
+      const s = await api("/auth/login", "POST", { password, ...(namedLogin ? { username } : {}) });
+      actor = s.username || "";
       csrf = s.csrf_token;
       authenticated = true;
       password = "";
@@ -285,6 +278,9 @@
     try {
       await api("/auth/logout", "POST");
       authenticated = false;
+      actor = "";
+      username = "";
+      scenario = { name: "", changes: [] };
       csrf = "";
     } catch (e) {
       error = (e as Error).message;
@@ -292,8 +288,6 @@
   }
   async function choose(m: Milestone) {
     selected = m.id;
-    simulation = false;
-    whatDate = m.planned_date;
     try {
       impact = await api(`/milestones/${m.id}/impact`);
     } catch {
@@ -494,20 +488,6 @@
       ((e.clientX - el.getBoundingClientRect().left) / el.clientWidth) * width -
       viewWidth / 2;
   }
-  async function apply() {
-    if (!current) return;
-    try {
-      await api(`/milestones/${current.id}`, "PATCH", {
-        planned_date: whatDate,
-        revision: current.revision,
-      });
-      simulation = false;
-      await load();
-      await choose(byID.get(selected)!);
-    } catch (e) {
-      error = (e as Error).message;
-    }
-  }
   const safeURL = (s: string) => (/^https?:\/\//i.test(s) ? s : "");
 </script>
 
@@ -526,6 +506,10 @@
           login();
         }}
       >
+        {#if namedLogin}<label>
+          {lang === "ru" ? "Имя пользователя" : "Username"}
+          <input bind:value={username} required autocomplete="username" />
+        </label>{/if}
         <label
           >{t.password}<input
             type="password"
@@ -563,6 +547,7 @@
         class:active={page === "projects"}
         onclick={() => navigate("projects")}>▱ <span>{t.projects}</span></button
       >
+      <button class:active={page === "scenarios"} onclick={() => navigate("scenarios")}>⌁ <span>{scenarioLabel}</span></button>
     </nav>
     <div class="top-search">
       ⌕ <input
@@ -665,7 +650,9 @@
       {#if error && !modal}<div class="error" role="alert">
           {error}<button onclick={() => (error = "")}>×</button>
         </div>{/if}
-      {#if page === "settings"}<section class="settings">
+      {#if page === "scenarios"}
+        <ScenarioPanel {api} {lang} milestones={graph.milestones} bind:draft={scenario} onchange={load} />
+      {:else if page === "settings"}<section class="settings">
           <p class="eyebrow">ROADMAP GRAPH</p>
           <h1>{t.settings}</h1>
           <label
@@ -681,6 +668,8 @@
               ></select
             ></label
           ><button onclick={logout}>{t.logout}</button>
+          {#if namedLogin && actor}<p>{actor}</p>{/if}
+          <WorkspaceData {api} {lang} onchange={load} />
           <TrackerConnection
             {api}
             {lang}
@@ -897,8 +886,9 @@
             </div>
             <div class="graph-body">
               <div class="lane-labels">
-                {#each visibleProjects as p}<div
+                {#each visibleProjects as p (p.id)}<div
                     class="lane-label"
+                    style:height={`${layout.lanes.get(p.id)!.height}px`}
                     style:--project={p.color}
                   >
                     <div class="project-symbol">{p.icon || "◇"}</div>
@@ -953,30 +943,27 @@
                       y={height - 20}
                       text-anchor="middle"
                       class="tick"
-                      >{new Intl.DateTimeFormat(
-                        lang === "ru" ? "ru-RU" : "en-GB",
-                        { month: "short", year: "numeric", timeZone: "UTC" },
-                      ).format(d)}</text
+                      > {tickFormat.format(d)}</text
                     >{/each}
-                  {#each visibleProjects as p, i}<rect
+                  {#each visibleProjects as p (p.id)}{@const lane = layout.lanes.get(p.id)!}<rect
                       x="0"
-                      y={12 + i * 118}
+                      y={lane.top}
                       {width}
-                      height="108"
+                      height={lane.height}
                       fill={p.color}
                       opacity=".035"
                       pointer-events="none"
                       rx="8"
                     /><line
                       x1="0"
-                      y1={68 + i * 118}
+                      y1={lane.top + 56}
                       x2={width}
-                      y2={68 + i * 118}
+                      y2={lane.top + 56}
                       stroke={p.color}
                       stroke-width="2.5"
                       opacity=".6"
                     />{/each}
-                  {#if showEdges}{#each edges as edge, i}{@const a =
+                  {#if showEdges}{#each edges as edge, i (edge.id)}{@const a =
                         rendered.get(
                           edge.prerequisite_milestone_id,
                         )!}{@const b = rendered.get(
@@ -996,14 +983,9 @@
                           a.y === b.y ? (i % 3) * 8 : 0,
                         )}
                         fill="none"
-                        stroke={highlighted
-                          ? projectMap.get(
-                              byID.get(edge.prerequisite_milestone_id)!
-                                .project_id,
-                            )?.color || "#7991bf"
-                          : "#8a98b6"}
-                        stroke-width={highlighted ? 2.5 : 1.5}
-                        opacity={highlighted ? ".95" : ".26"}
+                        style:--edge-color={projectMap.get(
+                          byID.get(edge.prerequisite_milestone_id)!.project_id,
+                        )?.color || "#7991bf"}
                         stroke-dasharray={edge.dependency_type === "related_to"
                           ? "5 5"
                           : undefined}
@@ -1029,12 +1011,12 @@
                       text-anchor="middle"
                       class="today-text">{t.today}</text
                     >{/if}
-                  {#each milestones as m}{@const pos = rendered.get(
+                  {#each milestones as m (m.id)}{@const pos = rendered.get(
                       m.id,
                     )!}{@const color =
                       projectMap.get(m.project_id)?.color || "#7f9eff"}<g
                       role="button"
-                      tabindex="0"
+                      tabindex={m.id === tabMarker ? 0 : -1}
                       aria-label={m.title}
                       data-testid="milestone"
                       data-id={m.id}
@@ -1050,15 +1032,10 @@
                         hovered = "";
                         tooltip = null;
                       }}
-                      onfocus={() => (hovered = m.id)}
+                      onfocus={() => { focusedMarker = m.id; hovered = m.id; }}
                       onblur={() => (hovered = "")}
                       onclick={() => choose(m)}
-                      onkeydown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          choose(m);
-                        }
-                      }}
+                      onkeydown={(e) => markerKey(e, m)}
                       ><rect
                         x={pos.x - 16}
                         y={pos.y - 16}
@@ -1094,18 +1071,18 @@
                           r="3"
                           fill={color}
                         />{/if}<text
-                        x={pos.x + 15}
+                        x={pos.labelX}
                         y={pos.y + 26}
                         class="milestone-title"
-                        >{m.title.length > 23
-                          ? m.title.slice(0, 22) + "…"
+                        >{m.title.length > 19
+                          ? m.title.slice(0, 18) + "…"
                           : m.title}</text
                       ><text
-                        x={pos.x + 15}
+                        x={pos.labelX}
                         y={pos.y + 44}
                         class="milestone-date">{date(m.planned_date)}</text
                       ><rect
-                        x={pos.x - 7}
+                        x={pos.labelX}
                         y={pos.y - 35}
                         width={Math.min(
                           142,
@@ -1116,10 +1093,10 @@
                         fill={color}
                         opacity=".12"
                       /><text
-                        x={pos.x + 3}
+                        x={pos.labelX + 6}
                         y={pos.y - 20}
                         class="milestone-type"
-                        >{m.version || tr(m.milestone_type)}</text
+                        >{m.version.length > 16 ? m.version.slice(0, 15) + "…" : m.version || tr(m.milestone_type)}</text
                       >{#if showConflicts && conflictIDs.has(m.id)}<text
                           x={pos.x + 13}
                           y={pos.y + 4}
@@ -1187,7 +1164,6 @@
             aria-label={t.close}
             onclick={() => {
               selected = "";
-              simulation = false;
             }}>×</button
           >
         </div>
@@ -1305,33 +1281,13 @@
                   >{m.title} ↗</button
                 >{/if}{/each}
           </div>
-          <div class="whatif">
-            <h3>⌁ {t.whatif}</h3>
-            <label
-              >{t.proposed}<input
-                type="date"
-                bind:value={whatDate}
-                onchange={() => (simulation = false)}
-              /></label
-            ><button onclick={() => (simulation = true)} disabled={!whatDate}
-              >{t.simulate}</button
-            >{#if simulation}<p>{t.original}: {date(current.planned_date)}</p>
-              <p>
-                {t.affected}: {new Set([...impact.direct, ...impact.transitive])
-                  .size}
-              </p>
-              <p>{t.newConflicts}: <strong>{newConflicts.length}</strong></p>
-              {#each simConflicts as c}<p class="simulation-conflict">
-                  △ {byID.get(c.dependent_milestone_id)?.title} ← {byID.get(
-                    c.prerequisite_milestone_id,
-                  )?.title} · {c.days}
-                  {t.days}
-                </p>{/each}<small>{t.simulationNote}</small>
-              <div class="form-actions">
-                <button onclick={() => (simulation = false)}>{t.cancel}</button
-                ><button class="primary" onclick={apply}>{t.apply}</button>
-              </div>{/if}
-          </div>
+          <button onclick={() => {
+            if (!scenario.changes.some(c => c.milestone_id === current.id)) {
+              scenario.changes = [...scenario.changes, { milestone_id: current.id, planned_date: current.planned_date }];
+            }
+            selected = "";
+            navigate("scenarios");
+          }}>⌁ {t.whatif}</button>
         </div>
         <div class="detail-actions">
           <button class="primary" onclick={() => open("milestone", current.id)}

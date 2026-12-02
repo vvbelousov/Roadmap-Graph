@@ -20,6 +20,7 @@ type trackerActiveOperation struct {
 
 type trackerRunKey struct{}
 type trackerRun struct {
+	actor        string
 	epoch        uint64
 	validate     func() error
 	afterRequest func() error
@@ -50,6 +51,11 @@ func (s *Server) trackerNetwork(ctx context.Context, call func() error) error {
 	if e := s.validateTrackerRun(run); e != nil {
 		return e
 	}
+	if run.actor != "" {
+		if err := s.setAuditActor("system"); err != nil {
+			return err
+		}
+	}
 	if run.operation != nil {
 		s.trackerActive.Store(run.operation)
 	}
@@ -58,6 +64,11 @@ func (s *Server) trackerNetwork(ctx context.Context, call func() error) error {
 	s.writeMu.Lock()
 	if run.operation != nil {
 		s.trackerActive.Store(nil)
+	}
+	if run.actor != "" {
+		if err := s.setAuditActor(run.actor); err != nil {
+			return err
+		}
 	}
 	// Retain connection-wide cooldown even when a local edit invalidated results.
 	if httpCode(e) == 401 || httpCode(e) == 429 {

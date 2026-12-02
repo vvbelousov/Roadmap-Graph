@@ -28,7 +28,7 @@ API errors are `{error:{code,message}}`. List routes return JSON arrays; create 
 
 Conflict semantics: only hard edges constrain scheduling. Availability is prerequisite `completed_date` for completed milestones, otherwise its `planned_date`. Completed milestones require actual completion date. Completed dependents and cancelled endpoints do not create scheduling conflicts. Completing a prerequisite does not change descendants. Impact identifies possible effects; it does not propagate predicted dates or automatically move milestones.
 
-Embedded SQL migrations are recorded in `schema_migrations`. The current schema is v5. Migration v4 adds project and milestone revisions, outbox organization context, and the Tracker publication journal. Migration v5 adds outbox generations. Back up the SQLite database before upgrading. Startup initializes the schema without inserting demo data and rejects databases with newer schema versions before running migrations.
+Embedded SQL migrations are recorded in `schema_migrations`. The current schema is v6. Migration v4 adds project and milestone revisions, outbox organization context, and the Tracker publication journal. Migration v5 adds outbox generations. Migration v6 adds the transactional graph audit. Back up the SQLite database before upgrading. Startup initializes the schema without inserting demo data and rejects databases with newer schema versions before running migrations.
 
 ```sh
 go test ./...

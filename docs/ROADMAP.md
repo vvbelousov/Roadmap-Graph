@@ -11,21 +11,17 @@ v3/v4/v5 backups and replay against the emulator, plus a v4 upgrade and volume
 restore in Docker Compose. Tracker settings and milestone details show active
 outgoing requests and scheduled retries.
 
-## Near-term improvements
+## Dense timeline and collaborative planning
 
-| Priority and item | Problem and impact | Proposed change | Dependencies and effort | Acceptance criteria |
-| --- | --- | --- | --- | --- |
-| **P2 — Measure and improve dense timeline UX** | The Go analysis benchmark covers neither browser rendering nor same-date collisions. Dense diagrams can hide labels and make keyboard navigation difficult. | Add a deterministic 30-project/300-milestone/500-edge fixture. Measure Fit, hover, filtering and zoom before changing SVG rendering. Address label placement and keyboard navigation first. Add culling only if measurements justify it. | Repeatable browser runner and agreed reference profile. **3–5 days.** | Publish baseline and updated p95 interaction measurements. Meet a p95 hover/filter budget of 100 ms from input to visible response on the documented reference profile. Keyboard users can move between markers and read intentional same-date collisions. Dependencies remain visible and hover highlighting remains correct. |
+The dense timeline milestone adds a browser fixture with 30 projects, 300
+milestones and 500 dependencies. Markers with intersecting labels use separate
+tracks while retaining their date positions. Arrow keys move among milestones
+in the current lane and between projects. Tests verify that all 500 edges
+remain visible and that keyboard users can select milestones with the same date.
+See [browser measurements](TIMELINE_PERFORMANCE.md).
 
-## Longer-term development
-
-| Priority and item | Problem and impact | Proposed change | Dependencies and effort | Acceptance criteria |
-| --- | --- | --- | --- | --- |
-| **P2 — Reviewable scenario comparisons** | Current simulation previews one milestone's date. A coordinated release change requires comparing several proposed dates against the same graph. | Add named multi-milestone drafts with original and proposed dates, new versus existing conflicts, and explicit revision-checked apply. | Stable graph snapshots and the dense timeline fixture. **5–8 days.** | Preview sends no mutations. Review shows new and cleared conflicts. Applying a stale scenario rejects it without partial graph or Tracker work. Downstream dates change only when explicitly selected. |
-| **P3 — Traceable collaboration and portable data** | Shared auth and in-memory sessions provide no operator attribution. Operators lack a versioned exchange format. | Decide whether to use trusted proxy identity or local identities after piloting. Add an audit trail to the existing mutation transactions, followed by versioned export and validated import. | Stable revision and backup contracts, operator feedback. **7–12 days.** | A pilot can identify who changed graph data. A versioned export/import round trip preserves graph IDs, dates and dependency direction, and rejects invalid imports atomically. Tracker credentials are excluded. |
-
-## Next milestone — Readable dense timelines
-
-Target **3–5 engineering days**. Establish browser measurements on the 30-project
-fixture, then improve label placement and keyboard navigation. Keep dependency
-edges visible and check that hover and filtering meet the documented p95 budget.
+The scenario panel previews coordinated date changes and compares new, cleared
+and changed conflicts. Applying a reviewed scenario checks the original graph
+snapshot and commits dates, Tracker queue entries and audit events together.
+Named sign-in, transactional graph activity and portable workspace files are
+available through [the application configuration and settings](../README.md#named-accounts-and-activity).
