@@ -22,7 +22,7 @@ The operator supplies `ROADMAP_PASSWORD` through environment configuration; the 
 
 API requests require authentication except login and session discovery. Health checks expose no graph data. JSON request limits, validation, parameterized SQL, security headers, safe URL handling and restrictive database permissions reduce common attack surfaces. The container runs without root and with a read-only filesystem except its data volume and temporary directory.
 
-The initial deployment is intended for a small trusted team sharing one account behind TLS. Password rotation invalidates sessions on restart. Scaling this design requires replacing shared single-user credentials and process-local sessions, not adding database replicas to SQLite.
+Small teams can use either a shared credential or named local accounts with equal workspace permissions. Named users are configured through the operator's bcrypt hash file. Sessions remain process-local. Graph write triggers record the transaction's actor and operation metadata. Tracker background work is attributed to the system actor.
 
 ## Future decisions
 

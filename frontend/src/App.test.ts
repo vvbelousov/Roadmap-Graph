@@ -241,7 +241,7 @@ describe("App DOM integration", () => {
   it("selects milestone, loads impact, opens details, and highlights permanent dependency", async () => {
     const { container } = await boot();
     const edge = container.querySelector('[data-dependency-id="edge1"]')!;
-    expect(edge.getAttribute("opacity")).toBe(".26");
+    expect(edge.getAttribute("data-highlighted")).toBe("false");
     await fireEvent.click(
       screen.getByRole("button", { name: "COMMON MODULE V2" }),
     );

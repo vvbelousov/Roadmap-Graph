@@ -38,7 +38,8 @@ For HTTPS behind a trusted reverse proxy, set `ROADMAP_COOKIE_SECURE=true`, forw
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ROADMAP_PASSWORD` | required | Single-user password, minimum 12 characters; bcrypt hash held in process memory. |
+| `ROADMAP_PASSWORD` | required | Shared password, minimum 12 characters. Required when named login is disabled. |
+| `ROADMAP_USERS_FILE` | unset | Optional JSON file mapping usernames to bcrypt password hashes (cost 10). Enables named login. |
 | `ROADMAP_ADDR` | `:8080` | HTTP listen address. |
 | `ROADMAP_DB` | `data/roadmap.db` | SQLite file path; parent directory must be writable. |
 | `ROADMAP_STATIC` | `../frontend/dist` | Built frontend directory. |
@@ -84,6 +85,50 @@ bash scripts/test-browser.sh
 ```
 
 See [verification notes](docs/VERIFICATION.md) for historical results.
+
+## Named accounts and activity
+
+The default login uses `ROADMAP_PASSWORD`. To enable named login, create a JSON
+object mapping usernames to bcrypt hashes at cost 10, for example using
+interactive `htpasswd -nBC 10 alice` to generate an entry. Use letters, numbers,
+hyphens or underscores for names. The names `shared` and `system` are reserved.
+Set `ROADMAP_USERS_FILE` to that file and restart the app. In Compose, mount it
+read-only and set the variable to the path inside the container. For example, add this to
+`compose.override.yml` alongside the primary Compose file:
+
+```yaml
+services:
+  roadmap:
+    environment:
+      ROADMAP_USERS_FILE: /run/roadmap-users.json
+    volumes:
+      - ./roadmap-users.json:/run/roadmap-users.json:ro
+```
+
+The file must be readable by the application user (UID 10001 in the image).
+Changing account
+configuration takes effect on restart and ends existing sessions.
+
+Named accounts share permissions on the same workspace. Settings → Data and
+activity shows insert, update and delete events for projects, milestones and
+dependencies. Graph mutations and audit entries commit together. Existing
+deployments label password-only sessions `shared` and automated changes
+`system`. The audit stores actor, action, resource ID and timestamp.
+
+## Scenarios and portable graph files
+
+Open **Scenarios**, name a draft and add the milestones whose planned dates you
+want to change. Preview compares current and proposed dates and reports new,
+cleared and changed conflicts without writing. Applying rechecks the reviewed
+graph snapshot and commits only the chosen dates with their Tracker outbox
+entries. The draft stays in the current app session while navigating.
+
+Settings → Data and activity exports a version 1 JSON graph and imports it into
+an empty workspace without Tracker bindings or publication history. Import is
+atomic and validates IDs, references and hard dependency cycles. The file
+contains graph data, including milestone links, but excludes credentials,
+sessions, Tracker integration state and audit. File size limit is 32 MiB. Use a
+SQLite backup for full-fidelity instance recovery.
 
 ## Data persistence, backup and restore
 

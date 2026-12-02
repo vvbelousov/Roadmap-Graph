@@ -46,21 +46,24 @@ export function timelineScale(start: string, end: string, width: number) {
     .domain([utc(start), utc(end)])
     .range([90, width - 90]);
 }
-export function chain(id: string, edges: Dependency[]) {
-  const all = new Set([id]),
-    up = new Map<string, string[]>(),
-    down = new Map<string, string[]>();
+export function dependencyIndex(edges: Dependency[]) {
+  const upstream = new Map<string, string[]>();
+  const downstream = new Map<string, string[]>();
   for (const e of edges) {
-    up.set(e.dependent_milestone_id, [
-      ...(up.get(e.dependent_milestone_id) || []),
-      e.prerequisite_milestone_id,
-    ]);
-    down.set(e.prerequisite_milestone_id, [
-      ...(down.get(e.prerequisite_milestone_id) || []),
-      e.dependent_milestone_id,
-    ]);
+    const a = e.prerequisite_milestone_id, b = e.dependent_milestone_id;
+    if (!upstream.has(b)) upstream.set(b, []);
+    if (!downstream.has(a)) downstream.set(a, []);
+    upstream.get(b)!.push(a);
+    downstream.get(a)!.push(b);
   }
-  for (const adjacency of [up, down]) {
+  return [upstream, downstream];
+}
+export function chain(id: string, edges: Dependency[]) {
+  return indexedChain(id, dependencyIndex(edges));
+}
+export function indexedChain(id: string, index: Map<string, string[]>[]) {
+  const all = new Set([id]);
+  for (const adjacency of index) {
     const seen = new Set([id]),
       q = [id];
     while (q.length) {

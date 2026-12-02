@@ -11,7 +11,7 @@ import (
 )
 
 func TestTrackerBackupRestore(t *testing.T) {
-	for _, version := range []int{3, 4, 5} {
+	for _, version := range []int{3, 4, 5, 6} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			c, fake, cfg := trackerSetup(t)
 			fake.add("1", "Original")
@@ -84,6 +84,14 @@ func TestTrackerBackupRestore(t *testing.T) {
 				t.Fatalf("expected WAL: %q, %v", journalMode, err)
 			}
 			migrations := []string{}
+			if version < 6 {
+				for _, table := range []string{"projects", "milestones", "dependencies"} {
+					for _, action := range []string{"insert", "update", "delete"} {
+						migrations = append(migrations, "DROP TRIGGER audit_"+table+"_"+action)
+					}
+				}
+				migrations = append(migrations, "DROP TABLE roadmap_audit", "DELETE FROM schema_migrations WHERE version=6")
+			}
 			if version < 5 {
 				migrations = append(migrations, "UPDATE tracker_outbox SET payload='{}' WHERE kind='links'",
 					"ALTER TABLE tracker_outbox DROP COLUMN generation", "DELETE FROM schema_migrations WHERE version=5")
@@ -129,7 +137,7 @@ func TestTrackerBackupRestore(t *testing.T) {
 			}
 			var generation int
 			wantGeneration := 1
-			if version == 5 {
+			if version >= 5 {
 				wantGeneration = 2
 			}
 			if err := restored.QueryRow("SELECT generation FROM tracker_outbox WHERE kind='update'").Scan(&generation); err != nil || generation != wantGeneration {

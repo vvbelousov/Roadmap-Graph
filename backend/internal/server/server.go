@@ -21,12 +21,13 @@ import (
 )
 
 type Config struct {
-	Password, StaticDir string
-	SecureCookie        bool
-	Demo                bool
+	Password, StaticDir, UsersFile string
+	SecureCookie                   bool
+	Demo                           bool
 }
 type session struct {
 	CSRF    string
+	Actor   string
 	Expires time.Time
 }
 type attempt struct {
@@ -37,6 +38,7 @@ type Server struct {
 	db            *sql.DB
 	cfg           Config
 	hash          []byte
+	users         map[string][]byte
 	mux           *http.ServeMux
 	mu            sync.Mutex
 	sessions      map[string]session
@@ -51,15 +53,22 @@ type Server struct {
 }
 
 func New(db *sql.DB, c Config) (*Server, error) {
-	if len(c.Password) < 12 {
+	users, e := loadUsers(c.UsersFile)
+	if e != nil {
+		return nil, e
+	}
+	password := c.Password
+	if users != nil {
+		password = token()
+	} else if len(password) < 12 {
 		return nil, fmt.Errorf("ROADMAP_PASSWORD must contain at least 12 characters")
 	}
-	hash, e := bcrypt.GenerateFromPassword([]byte(c.Password), bcrypt.DefaultCost)
+	hash, e := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if e != nil {
 		return nil, e
 	}
 	c.Password = ""
-	s := &Server{db: db, cfg: c, hash: hash, mux: http.NewServeMux(), sessions: map[string]session{}, attempts: map[string]attempt{}}
+	s := &Server{db: db, cfg: c, hash: hash, users: users, mux: http.NewServeMux(), sessions: map[string]session{}, attempts: map[string]attempt{}}
 	s.tracker = newTrackerClient()
 	s.trackerWake = make(chan struct{}, 1)
 	s.trackerManual = make(chan string, 1)
@@ -83,7 +92,10 @@ func fail(w http.ResponseWriter, status int, msg string) {
 	respond(w, status, map[string]any{"error": map[string]string{"code": http.StatusText(status), "message": msg}})
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	return decodeLimited(w, r, v, 1<<20)
+}
+func decodeLimited(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
@@ -146,9 +158,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					fail(w, 403, "Invalid CSRF token")
 					return
 				}
+				if r.Method == "POST" && r.URL.Path == "/api/scenarios/preview" {
+					s.mux.ServeHTTP(w, r)
+					return
+				}
 				s.writeMu.Lock()
 				defer func() { s.trackerEpoch++; s.writeMu.Unlock(); s.wakeTracker() }()
-				r = r.WithContext(s.trackerContext(r.Context()))
+				if e := s.setAuditActor(v.Actor); e != nil {
+					fail(w, 500, "Database error")
+					return
+				}
+				defer func() {
+					if e := s.setAuditActor("system"); e != nil {
+						slog.Error("Cannot reset database audit actor", "error", e)
+					}
+				}()
+				ctx := s.trackerContext(r.Context())
+				trackerRunFrom(ctx).actor = v.Actor
+				r = r.WithContext(ctx)
 			}
 		}
 	}
@@ -156,6 +183,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) routes() {
 	s.trackerRoutes()
+	s.planningRoutes()
 	s.mux.HandleFunc("PUT /api/projects/order", s.reorderProjects)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if e := s.db.Ping(); e != nil {
@@ -166,7 +194,7 @@ func (s *Server) routes() {
 	})
 	s.mux.HandleFunc("GET /api/auth/session", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := s.current(r)
-		respond(w, 200, map[string]any{"authenticated": ok, "csrf_token": v.CSRF})
+		respond(w, 200, map[string]any{"authenticated": ok, "csrf_token": v.CSRF, "username": v.Actor, "named_login": s.users != nil})
 	})
 	s.mux.HandleFunc("POST /api/auth/login", s.login)
 	s.mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
@@ -224,6 +252,7 @@ func (s *Server) routes() {
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Password string `json:"password"`
+		Username string `json:"username"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -245,12 +274,20 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	a.N++
 	s.attempts[key] = a
 	s.mu.Unlock()
-	if bcrypt.CompareHashAndPassword(s.hash, []byte(b.Password)) != nil {
+	hash, actor, recognized := s.hash, "shared", b.Username == ""
+	if s.users != nil {
+		var candidate []byte
+		candidate, recognized = s.users[b.Username]
+		if recognized {
+			hash, actor = candidate, b.Username
+		}
+	}
+	if bcrypt.CompareHashAndPassword(hash, []byte(b.Password)) != nil || !recognized {
 		fail(w, 401, "Invalid password")
 		return
 	}
 	id := token()
-	v := session{token(), time.Now().Add(12 * time.Hour)}
+	v := session{CSRF: token(), Actor: actor, Expires: time.Now().Add(12 * time.Hour)}
 	s.mu.Lock()
 	delete(s.attempts, key)
 	for k, x := range s.sessions {
@@ -261,7 +298,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.sessions[id] = v
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "rg_session", Value: id, Path: "/", MaxAge: 43200, HttpOnly: true, Secure: s.cfg.SecureCookie, SameSite: http.SameSiteStrictMode})
-	respond(w, 200, map[string]any{"authenticated": true, "csrf_token": v.CSRF})
+	respond(w, 200, map[string]any{"authenticated": true, "csrf_token": v.CSRF, "username": v.Actor})
 }
 func dbfail(w http.ResponseWriter, e error) {
 	slog.Warn("database operation rejected", "error", e)

@@ -1,0 +1,41 @@
+import { expect, test } from "@playwright/test";
+
+test("review and apply two dates, then view audit and export", async ({ page }) => {
+  const password = process.env.ROADMAP_TEST_PASSWORD;
+  test.skip(!password, "Run against a disposable Roadmap Graph instance.");
+  await page.goto("/");
+  await page.getByLabel("Password", { exact: true }).fill(password!);
+  await page.getByRole("button", { name: /^Sign in/ }).click();
+  await expect(page.getByRole("button", { name: "Scenarios" })).toBeVisible();
+  const session = await (await page.request.get("/api/auth/session")).json();
+  const headers = { "X-CSRF-Token": session.csrf_token };
+  const create = async (endpoint: string, data: object) => {
+    const response = await page.request.post(`/api/${endpoint}`, { data, headers });
+    expect(response.status()).toBe(201);
+    return response.json();
+  };
+  const project = await create("projects", { name: "Scenario fixture", slug: "scenario-fixture", color: "#5791dc" });
+  const a = await create("milestones", { title: "Scenario A", project_id: project.id, planned_date: "2027-03-10", milestone_type: "release", status: "planned" });
+  const b = await create("milestones", { title: "Scenario B", project_id: project.id, planned_date: "2027-03-05", milestone_type: "release", status: "planned" });
+  await create("dependencies", { prerequisite_milestone_id: a.id, dependent_milestone_id: b.id, dependency_type: "requires" });
+  await page.reload();
+  await page.getByRole("button", { name: "Scenarios" }).click();
+  await page.getByLabel("Scenario name").fill("March rollout");
+  for (const [m, date] of [[a, "2027-03-01"], [b, "2027-03-12"]] as const) {
+    await page.getByLabel("Milestone to add").selectOption(m.id);
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByLabel(`${m.title} · New date`).fill(date);
+  }
+  await page.getByRole("button", { name: "Preview scenario" }).click();
+  await expect(page.getByRole("heading", { name: "Cleared conflicts (1)" })).toBeVisible();
+  expect((await (await page.request.get(`/api/milestones/${a.id}`)).json()).planned_date).toBe("2027-03-10");
+  await page.getByRole("button", { name: "Apply dates" }).click();
+  await expect(page.getByRole("status")).toContainText("Dates saved.");
+  expect((await (await page.request.get(`/api/milestones/${b.id}`)).json()).planned_date).toBe("2027-03-12");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Load activity" }).click();
+  await expect(page.getByRole("cell", { name: "shared", exact: true }).first()).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Export graph" }).click();
+  expect((await download).suggestedFilename()).toBe("roadmap-graph.json");
+});

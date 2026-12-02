@@ -6,7 +6,8 @@ services:
         published: "8080"
         host_ip: "${ROADMAP_BIND_IP:-127.0.0.1}"
     environment:
-      ROADMAP_PASSWORD: ${ROADMAP_PASSWORD:?Set ROADMAP_PASSWORD in .env (at least 12 characters)}
+      ROADMAP_PASSWORD: ${ROADMAP_PASSWORD:-}
+      ROADMAP_USERS_FILE: ${ROADMAP_USERS_FILE:-}
       ROADMAP_COOKIE_SECURE: ${ROADMAP_COOKIE_SECURE:-false}
       ROADMAP_DEMO: ${ROADMAP_DEMO:-false}
       ROADMAP_TRACKER_TOKEN: ${ROADMAP_TRACKER_TOKEN:-}

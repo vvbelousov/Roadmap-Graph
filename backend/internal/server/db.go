@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"os"
 	"path/filepath"
 )
@@ -24,7 +24,28 @@ var integrityMigration string
 //go:embed migrations/005_tracker_generation.sql
 var trackerGenerationMigration string
 
-const schemaVersion = 5
+//go:embed migrations/006_audit.sql
+var auditMigration string
+
+const schemaVersion = 6
+
+func init() {
+	sql.Register("roadmap-sqlite3", &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+		actor := "system"
+		if err := conn.RegisterFunc("roadmap_actor", func() string { return actor }, false); err != nil {
+			return err
+		}
+		return conn.RegisterFunc("roadmap_set_actor", func(name string) int {
+			actor = name
+			return 0
+		}, false)
+	}})
+}
+
+func (s *Server) setAuditActor(actor string) error {
+	_, err := s.db.Exec("SELECT roadmap_set_actor(?)", actor)
+	return err
+}
 
 func checkDatabaseVersion(path string) error {
 	db, err := sql.Open("sqlite3", path+"?mode=ro&_busy_timeout=5000")
@@ -64,7 +85,7 @@ func OpenDB(path string) (*sql.DB, error) {
 			return nil, e
 		}
 	}
-	db, e := sql.Open("sqlite3", path+"?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000")
+	db, e := sql.Open("roadmap-sqlite3", path+"?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000")
 	if e != nil {
 		return nil, e
 	}
@@ -94,6 +115,13 @@ func OpenDB(path string) (*sql.DB, error) {
 		e = tx.QueryRow("SELECT count(*) FROM schema_migrations WHERE version=5").Scan(&applied)
 		if e == nil && applied == 0 {
 			_, e = tx.Exec(trackerGenerationMigration)
+		}
+	}
+	if e == nil {
+		var applied int
+		e = tx.QueryRow("SELECT count(*) FROM schema_migrations WHERE version=6").Scan(&applied)
+		if e == nil && applied == 0 {
+			_, e = tx.Exec(auditMigration)
 		}
 	}
 	if e == nil {

@@ -631,45 +631,61 @@ func (s *Server) resolveTracker(w http.ResponseWriter, r *http.Request) {
 
 // Local graph writes and their durable intent share the same SQLite transaction.
 func (s *Server) patchTrackedMilestone(m Milestone, old Milestone) error {
-	records, e := s.trackerRecords()
-	if e != nil {
-		return e
+	linked, err := s.prepareTrackedMilestone(m, old)
+	if err != nil {
+		return err
 	}
-	c, e := s.resolveTrackerConfig(old.ProjectID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := writeTrackedMilestone(tx, m, old.Revision, linked); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Server) prepareTrackedMilestone(m Milestone, old Milestone) (*TrackerRecord, error) {
+	record, err := s.trackerRecord(m.ID)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
 	var linked *TrackerRecord
-	for i := range records {
-		if records[i].LocalID == m.ID && records[i].State != "unlinked" {
-			linked = &records[i]
-		}
+	if err == nil {
+		linked = &record
 	}
 	if m.ProjectID != old.ProjectID {
 		var pending int
-		s.db.QueryRow("SELECT (SELECT count(*) FROM tracker_outbox WHERE local_id=?)+(SELECT count(*) FROM tracker_publications WHERE local_id=? AND state NOT IN ('cancelled_before_attempt','detached'))", m.ID, m.ID).Scan(&pending)
+		if err := s.db.QueryRow("SELECT (SELECT count(*) FROM tracker_outbox WHERE local_id=?)+(SELECT count(*) FROM tracker_publications WHERE local_id=? AND state NOT IN ('cancelled_before_attempt','detached'))", m.ID, m.ID).Scan(&pending); err != nil {
+			return nil, err
+		}
 		if linked != nil || pending > 0 {
-			return fmt.Errorf("Unlink the milestone and cancel pending operations before moving it to another project")
+			return nil, fmt.Errorf("Unlink the milestone and cancel pending operations before moving it to another project")
 		}
 	}
 	if linked != nil {
-		if e != nil {
-			return e
+		c, err := s.resolveTrackerConfig(old.ProjectID)
+		if err != nil {
+			return nil, err
 		}
 		a, b := localFields(old), localFields(m)
 		for k, f := range c.Fields {
 			if !f.Writable && a[k] != b[k] {
-				return fmt.Errorf("Tracker field %s is read-only; unlink to edit locally", k)
+				return nil, fmt.Errorf("Tracker field %s is read-only; unlink to edit locally", k)
 			}
 		}
 	}
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
+	return linked, nil
+}
+
+func writeTrackedMilestone(tx *sql.Tx, m Milestone, revision int64, linked *TrackerRecord) error {
+	var e error
 	var current int64
 	if e = tx.QueryRow("SELECT revision FROM milestones WHERE id=?", m.ID).Scan(&current); e != nil {
 		return e
 	}
-	if current != old.Revision {
+	if current != revision {
 		return fmt.Errorf("Entity changed since editing began; reload and review your draft")
 	}
 	if e = updateMilestone(tx, m); e != nil {
@@ -689,8 +705,9 @@ func (s *Server) patchTrackedMilestone(m Milestone, old Milestone) error {
 			return e
 		}
 	}
-	return tx.Commit()
+	return nil
 }
+
 func (s *Server) mutateDependency(d Dependency, remove bool) error {
 	tx, e := s.db.Begin()
 	if e != nil {
