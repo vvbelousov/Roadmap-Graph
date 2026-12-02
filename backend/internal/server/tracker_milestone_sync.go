@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -62,7 +63,7 @@ func (s *Server) syncMilestoneTracker(w http.ResponseWriter, r *http.Request) {
 	issue, err := s.trackerIssue(ctx, c, x.ExternalID)
 	var queryUnverified bool
 	if err != nil {
-		if httpCode(err) != 429 {
+		if ctx.Err() == nil && httpCode(err) != 429 {
 			err = s.recordFailure(ctx, x, err)
 		}
 	} else {
@@ -78,6 +79,9 @@ func (s *Server) syncMilestoneTracker(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "Local data changed during milestone synchronization; try again")
 		return
 	case httpCode(err) == 429:
+		now := time.Now().Unix()
+		delay := max(1, retryTime(err, now+60)-now)
+		w.Header().Set("Retry-After", strconv.FormatInt(delay, 10))
 		fail(w, 429, "Tracker requested delayed retry")
 		return
 	case err != nil:

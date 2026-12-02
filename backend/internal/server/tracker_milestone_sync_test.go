@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -76,7 +78,15 @@ func TestTrackerMilestoneSyncSharesIssueLockAndCooldown(t *testing.T) {
 	if _, err := c.s.db.Exec("INSERT INTO tracker_retry VALUES('tracker',?)", time.Now().Add(time.Minute).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	c.expect("POST", path, "{}", 429)
+	req := httptest.NewRequest("POST", path, strings.NewReader("{}"))
+	req.Header.Set("Cookie", c.cookie)
+	req.Header.Set("X-CSRF-Token", c.csrf)
+	w := httptest.NewRecorder()
+	c.s.ServeHTTP(w, req)
+	delay, err := strconv.Atoi(w.Header().Get("Retry-After"))
+	if w.Code != 429 || err != nil || delay < 1 || delay > 60 {
+		t.Fatalf("expected 429 with the shared remaining cooldown, got %d %q", w.Code, w.Header().Get("Retry-After"))
+	}
 	if len(f.requests) != 0 {
 		t.Fatalf("sent requests during shared cooldown: %v", f.requests)
 	}
