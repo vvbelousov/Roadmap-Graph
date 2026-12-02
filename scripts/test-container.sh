@@ -31,12 +31,39 @@ login() {
     jq -er .csrf_token
 }
 
-"${compose[@]}" up --build --detach
+mkdir "$state/fixture"
+(
+  cd backend
+  ROADMAP_TEST_V4_BACKUP_PATH="$state/fixture/roadmap.db" go test ./internal/server -run '^TestTrackerBackupRestore$/^v4$' -count=1
+)
+# Freeze Tracker operations while exercising the container upgrade and archive restore.
+python3 - "$state/fixture/roadmap.db" <<'PYTHON'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE tracker_connection SET config=json_set(config,'$.enabled',json('false'))")
+PYTHON
+"${compose[@]}" build
+tar -C "$state/fixture" -czf - roadmap.db |
+  "${compose[@]}" run --rm -T --no-deps --entrypoint tar roadmap --no-same-owner -C /data -xzf -
+"${compose[@]}" up --detach
 wait_for_app
 test "$("${compose[@]}" port roadmap 8080)" = '127.0.0.1:8080'
 csrf=$(login)
 request -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
   --data '{"name":"Backup fixture","slug":"backup-fixture","color":"#5588ff"}' "$base/api/projects" > "$state/project.json"
+
+tracker_snapshot() {
+  request "$base/api/tracker" |
+    jq -Se '{records, outbox, publications} | select((.records | length) == 3 and
+      ([.records[] | select(.state == "conflict" and .conflict_token != "")] | length) == 1 and
+      ([.outbox[].kind] | sort) == ["links", "publish", "update"] and
+      (.publications | length) == 1 and .publications[0].state == "outcome_unknown")'
+}
+tracker_snapshot > "$state/tracker-before.json"
+tracker_project=$(jq -er '.records[0].project_id' "$state/tracker-before.json")
+request "$base/api/projects/$tracker_project/tracker" | jq -Se '.config' > "$state/mapping-before.json"
 
 "${compose[@]}" stop roadmap
 "${compose[@]}" run --rm -T --no-deps --entrypoint tar roadmap -C /data -czf - . > "$state/backup.tar.gz"
@@ -46,3 +73,9 @@ request -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
 wait_for_app
 login >/dev/null
 request "$base/api/graph" | jq -e --arg id "$(jq -er .id "$state/project.json")" '.projects | any(.id == $id)'
+
+tracker_snapshot > "$state/tracker-after.json"
+cmp "$state/tracker-before.json" "$state/tracker-after.json"
+
+request "$base/api/projects/$tracker_project/tracker" | jq -Se '.config' > "$state/mapping-after.json"
+cmp "$state/mapping-before.json" "$state/mapping-after.json"

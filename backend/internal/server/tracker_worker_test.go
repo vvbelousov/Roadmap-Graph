@@ -79,6 +79,13 @@ func TestOutgoingPreservesSecondEditAndDoesNotBlockCRUD(t *testing.T) {
 	entered, release := f.barrier(t, "PATCH", "/v3/issues/1")
 	done := outgoing(t, c.s)
 	awaitTracker(t, entered)
+	var health struct {
+		Active *trackerActiveOperation `json:"active_operation"`
+	}
+	if err := json.Unmarshal(c.expect("GET", "/api/tracker", "", 200), &health); err != nil ||
+		health.Active == nil || health.Active.LocalID != m.ID || health.Active.Kind != "update" {
+		t.Fatalf("outgoing operation missing from health: %+v, %v", health.Active, err)
+	}
 	// Both writes complete while the remote PATCH remains blocked.
 	editTrackerTitle(c, other.ID, "unrelated")
 	editTrackerTitle(c, m.ID, "B")
@@ -507,5 +514,64 @@ func TestTargetedPublicationFailureDoesNotDelayAnother(t *testing.T) {
 	}
 	if record, err := c.s.trackerRecord(second.ID); err != nil || record.ExternalID == "" {
 		t.Fatalf("separate publication was delayed: %+v %v", record, err)
+	}
+}
+
+func TestOutgoingUpdateRunsBetweenTrackerSearchPages(t *testing.T) {
+	c, fake, cfg := trackerSetup(t)
+	fake.add("1", "Original")
+	fake.add("2", "Second page")
+	importTracker(t, c)
+	m := localByExternal(t, c.s, "1")
+	fake.resetRequests()
+	first, releaseFirst := fake.barrier(t, "POST", "/v3/issues/_search")
+	done := make(chan struct{})
+	var syncErr error
+	go func() {
+		defer close(done)
+		syncErr = c.s.syncTracker(context.Background(), cfg)
+	}()
+	t.Cleanup(func() {
+		// Release both requests before the emulated server shuts down.
+		select {
+		case <-releaseFirst:
+		default:
+			close(releaseFirst)
+		}
+		awaitTracker(t, done)
+	})
+	awaitTracker(t, first)
+	editTrackerTitle(c, m.ID, "Edited during page one")
+	second, releaseSecond := fake.barrier(t, "POST", "/v3/issues/_search")
+	t.Cleanup(func() {
+		select {
+		case <-releaseSecond:
+		default:
+			close(releaseSecond)
+		}
+	})
+	start := time.Now()
+	close(releaseFirst)
+	select {
+	case <-second:
+	case <-time.After(time.Second):
+		t.Fatal("second search page did not start within one second")
+	}
+	fake.mu.Lock()
+	requests := append([]string(nil), fake.requests...)
+	title := fake.issues["1"]["summary"]
+	fake.mu.Unlock()
+	want := []string{"POST /v3/issues/_search", "GET /v3/issues/1", "PATCH /v3/issues/1", "GET /v3/issues/1", "POST /v3/issues/_search"}
+	if jsonText(requests) != jsonText(want) || title != "Edited during page one" {
+		t.Fatalf("outgoing update did not finish between pages: %v, title=%v", requests, title)
+	}
+	t.Logf("targeted update completed between pages in %s", time.Since(start))
+	close(releaseSecond)
+	awaitTracker(t, done)
+	if syncErr != nil {
+		t.Fatal(syncErr)
+	}
+	if current := localByExternal(t, c.s, "1"); current.Title != title {
+		t.Fatalf("stale first page reverted the update: %+v", current)
 	}
 }

@@ -475,7 +475,8 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 		return publicationErr
 	}
 	selected := map[string]map[string]any{}
-	searchCtx := s.trackerSelectionContext(ctx, c)
+	attempted := map[string]bool{}
+	searchCtx := s.trackerSelectionContext(ctx, c, attempted)
 	for _, sel := range c.Selections {
 		body := map[string]any{"filter": map[string]string{"queue": sel.Queue}}
 		if sel.Query != "" {
@@ -519,7 +520,9 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 		}
 		v, in := selected[x.ExternalID]
 		issueCtx := s.issueContext(ctx, c, ms[x.LocalID], x)
-		if !in {
+		// A page may predate an upload that ran while this search was active.
+		// Reconcile against a fresh issue, preserving the search membership.
+		if !in || attempted[x.ExternalID] {
 			v, e = s.trackerIssue(issueCtx, c, x.ExternalID)
 			if e != nil {
 				if er := s.recordFailure(issueCtx, x, e); er != nil {
@@ -527,6 +530,10 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 				}
 				anyError = true
 				continue
+			}
+			if in {
+				matchesQueue, queryUnknown := targetedTrackerSelection(c, v)
+				in = matchesQueue || queryUnknown != ""
 			}
 		}
 		if e = s.reconcileIssue(issueCtx, c, ms[x.LocalID], x, v, in); e != nil {

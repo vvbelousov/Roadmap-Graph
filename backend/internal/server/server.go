@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -46,6 +47,7 @@ type Server struct {
 	trackerWake   chan struct{}
 	trackerManual chan string
 	trackerEpoch  uint64
+	trackerActive atomic.Pointer[trackerActiveOperation]
 }
 
 func New(db *sql.DB, c Config) (*Server, error) {
