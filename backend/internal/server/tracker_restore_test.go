@@ -69,14 +69,14 @@ func TestTrackerBackupRestore(t *testing.T) {
 				}
 				return value
 			}
-			want := snapshot()
 			var journalMode string
 			if err := db.QueryRow("PRAGMA journal_mode").Scan(&journalMode); err != nil || journalMode != "wal" {
 				t.Fatalf("expected WAL: %q, %v", journalMode, err)
 			}
 			migrations := []string{}
 			if version < 5 {
-				migrations = append(migrations, "ALTER TABLE tracker_outbox DROP COLUMN generation", "DELETE FROM schema_migrations WHERE version=5")
+				migrations = append(migrations, "UPDATE tracker_outbox SET payload='{}' WHERE kind='links'",
+					"ALTER TABLE tracker_outbox DROP COLUMN generation", "DELETE FROM schema_migrations WHERE version=5")
 			}
 			if version < 4 {
 				migrations = append(migrations, "DROP TRIGGER projects_revision", "DROP TRIGGER milestones_revision",
@@ -89,6 +89,7 @@ func TestTrackerBackupRestore(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			want := snapshot()
 			// Optionally export the v4 fixture for the separate Compose upgrade and restore.
 			if path := os.Getenv("ROADMAP_TEST_V4_BACKUP_PATH"); path != "" && version == 4 {
 				if _, err := db.Exec("VACUUM INTO ?", path); err != nil {
