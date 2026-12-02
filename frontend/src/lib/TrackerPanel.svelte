@@ -561,9 +561,15 @@
                   /></label
                 >
                 <label
-                  >{t.format}<select bind:value={config.fields[k].codec}
-                    >{#each ["string", "date", "id", "single_id", "status"] as codec}<option
-                        value={codec}>{codec}</option
+                  >{t.format}<select
+                    value={config.fields[k].codec}
+                    onchange={(event) => {
+                      const codec = event.currentTarget.value;
+                      config.fields[k].codec = codec;
+                      if (codec === "datetime") config.fields[k].writable = false;
+                    }}
+                    >{#each k.endsWith("_date") ? ["date", "datetime"] : ["string", "date", "id", "single_id", "status"] as codec}<option
+                        value={codec}>{codec === "datetime" ? t.dateTimeFormat : codec}</option
                       >{/each}</select
                   ></label
                 >
@@ -571,6 +577,7 @@
                   ><input
                     type="checkbox"
                     bind:checked={config.fields[k].writable}
+                    disabled={config.fields[k].codec === "datetime"}
                   />{t.allowWrite}</label
                 >
                 {#if !["title", "planned_date"].includes(k)}<button
@@ -579,6 +586,13 @@
               {:else}<p>{t.localOnly}</p>
                 <button onclick={() => addField(k)}>{t.mapField}</button>{/if}
             </fieldset>{/each}
+          {#if Object.values(config.fields).some((field: any) => field.codec === "datetime")}
+            <label>
+              {t.dateTimeZone}
+              <input bind:value={config.date_time_zone} placeholder="Europe/Moscow" />
+            </label>
+            <p class="hint">{t.dateTimeZoneHint}</p>
+          {/if}
           <h3>{t.links}</h3>
           <p>{t.directionHint}</p>
           {#each config.links as link, i}<fieldset>

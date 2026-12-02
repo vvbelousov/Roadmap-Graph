@@ -27,6 +27,7 @@ type ProjectTrackerConfig struct {
 	Revision      int                       `json:"revision"`
 	Selections    []ProjectTrackerSelection `json:"selections"`
 	Fields        map[string]TrackerField   `json:"fields"`
+	DateTimeZone  string                    `json:"date_time_zone,omitempty"`
 	Statuses      map[string]string         `json:"statuses"`
 	WriteStatuses map[string]string         `json:"write_statuses"`
 	Links         []TrackerLinkMapping      `json:"links"`
@@ -40,14 +41,14 @@ func connectionPart(c TrackerConfig) TrackerConnectionConfig {
 	return TrackerConnectionConfig{Enabled: c.Enabled, OrgID: c.OrgID, OrgHeader: c.OrgHeader, Auth: c.Auth, Interval: c.Interval, Revision: c.Revision}
 }
 func projectPart(c TrackerConfig) ProjectTrackerConfig {
-	p := ProjectTrackerConfig{Enabled: c.Enabled, Revision: c.Revision, Fields: c.Fields, Statuses: c.Statuses, WriteStatuses: c.WriteStatuses, Links: c.Links, Selections: []ProjectTrackerSelection{}}
+	p := ProjectTrackerConfig{Enabled: c.Enabled, Revision: c.Revision, Fields: c.Fields, DateTimeZone: c.DateTimeZone, Statuses: c.Statuses, WriteStatuses: c.WriteStatuses, Links: c.Links, Selections: []ProjectTrackerSelection{}}
 	for _, sel := range c.Selections {
 		p.Selections = append(p.Selections, ProjectTrackerSelection{sel.ID, sel.Queue, sel.Query})
 	}
 	return p
 }
 func composeTracker(global TrackerConnectionConfig, p ProjectTrackerConfig, id string) TrackerConfig {
-	c := TrackerConfig{Enabled: global.Enabled && p.Enabled, OrgID: global.OrgID, OrgHeader: global.OrgHeader, Auth: global.Auth, Interval: global.Interval, ProjectID: id, Revision: p.Revision, Fields: p.Fields, Statuses: p.Statuses, WriteStatuses: p.WriteStatuses, Links: p.Links}
+	c := TrackerConfig{Enabled: global.Enabled && p.Enabled, OrgID: global.OrgID, OrgHeader: global.OrgHeader, Auth: global.Auth, Interval: global.Interval, ProjectID: id, Revision: p.Revision, Fields: p.Fields, DateTimeZone: p.DateTimeZone, Statuses: p.Statuses, WriteStatuses: p.WriteStatuses, Links: p.Links}
 	for _, sel := range p.Selections {
 		c.Selections = append(c.Selections, TrackerSelection{ID: sel.ID, Queue: sel.Queue, Query: sel.Query, ProjectID: id})
 	}
@@ -104,7 +105,11 @@ func (s *Server) projectExists(id string) bool {
 	return s.db.QueryRow("SELECT count(*) FROM projects WHERE id=?", id).Scan(&n) == nil && n == 1
 }
 func mappingHash(p ProjectTrackerConfig) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(jsonText([]any{p.Fields, p.Statuses, p.WriteStatuses, p.Links}))))
+	context := []any{p.Fields, p.Statuses, p.WriteStatuses, p.Links}
+	if p.DateTimeZone != "" {
+		context = append(context, p.DateTimeZone)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(jsonText(context))))
 }
 func validateConnection(c TrackerConnectionConfig, required bool) error {
 	if !has([]string{"X-Org-ID", "X-Cloud-Org-ID"}, c.OrgHeader) || !has([]string{"OAuth", "Bearer"}, c.Auth) || c.Auth == "Bearer" && c.OrgHeader != "X-Cloud-Org-ID" {
@@ -310,6 +315,7 @@ func migrateProjectTracker(db *sql.DB) error {
 }
 
 func normalizeProjectConfig(p *ProjectTrackerConfig) {
+	p.DateTimeZone = strings.TrimSpace(p.DateTimeZone)
 	if p.Fields == nil {
 		p.Fields = map[string]TrackerField{}
 	}

@@ -82,9 +82,12 @@ export const trackerEn = {
   addStatus: "Add status",
   mappings: "Field and dependency mappings",
   fieldHint:
-    "Use field IDs available in your organization. Dates must be date-only fields. Person and version values use stable IDs. Multi-value versions cannot be represented by one milestone.",
+    "Use field IDs available in your organization. Use date for date-only fields and Date and time for timestamps. Person and version values use stable IDs. Multi-value versions cannot be represented by one milestone.",
   trackerField: "Tracker field ID",
   format: "Value format",
+  dateTimeFormat: "Date and time (read-only)",
+  dateTimeZone: "Time zone for date and time fields",
+  dateTimeZoneHint: "Use your Tracker time zone, such as Europe/Moscow. Leave empty to use the offset in each timestamp.",
   allowWrite: "Allow outgoing changes",
   mapField: "Map field",
   localOnly: "Local only (not mapped)",
@@ -250,9 +253,12 @@ export const trackerRu: typeof trackerEn = {
   addStatus: "Добавить статус",
   mappings: "Соответствия полей и зависимостей",
   fieldHint:
-    "Укажите ID полей вашей организации. Даты должны содержать только календарную дату. Ответственный и версия используют стабильные ID. Несколько версий нельзя представить одной вехой.",
+    "Укажите ID полей вашей организации. Для календарных дат выберите date, для значений с временем — «Дата и время». Ответственный и версия используют стабильные ID. Несколько версий нельзя представить одной вехой.",
   trackerField: "ID поля Трекера",
   format: "Формат значения",
+  dateTimeFormat: "Дата и время (только чтение)",
+  dateTimeZone: "Часовой пояс полей «Дата и время»",
+  dateTimeZoneHint: "Укажите часовой пояс Трекера, например Europe/Moscow. Если оставить поле пустым, будет использован часовой пояс из значения.",
   allowWrite: "Разрешить отправку изменений",
   mapField: "Настроить поле",
   localOnly: "Только локально (не настроено)",
@@ -467,7 +473,11 @@ const messagesRu: Record<string, string> = {
   "summary title and planned date mappings required":
     "Настройте название через summary и поле плановой даты",
   "status requires status codec": "Для статуса нужен формат status",
-  "dates require date codec": "Для дат нужен формат date",
+  "dates require date or datetime codec": "Для дат нужен формат date или datetime",
+  "datetime is only supported for read-only milestone dates":
+    "Формат «Дата и время» доступен для дат вехи в режиме только чтения",
+  "use an IANA time zone such as Europe/Moscow":
+    "Укажите часовой пояс IANA, например Europe/Moscow",
   "reserved Tracker field": "Зарезервированное поле Трекера",
   "invalid local status": "Некорректный локальный статус",
   "write status must map back to local status":
@@ -559,7 +569,9 @@ export function trackerMessage(message: string, lang: string): string {
     if (raw.startsWith(prefix)) return translation + raw.slice(prefix.length);
   }
   let m = raw.match(/^field (.+) requires ISO date-only data$/);
-  if (m) return `Поле ${m[1]} должно содержать дату YYYY-MM-DD`;
+  if (m) return `Поле ${m[1]} должно содержать дату YYYY-MM-DD. Для поля с временем выберите «Дата и время» в настройках проекта.`;
+  m = raw.match(/^field (.+) requires ISO date-time data with a time zone$/);
+  if (m) return `Поле ${m[1]} должно содержать дату и время ISO 8601 с часовым поясом`;
   m = raw.match(/^field (.+) requires zero or one version$/);
   if (m) return `В поле ${m[1]} допускается не более одной версии`;
   m = raw.match(/^field (.+) is not a scalar string$/);
