@@ -77,9 +77,11 @@
   let publication = $derived(
     data?.publications?.find((p: any) => p.local_id === milestoneID),
   );
+  let excludeOnUnlink = $state(false);
   $effect(() => {
     milestoneID;
     choices = {};
+    excludeOnUnlink = false;
   });
   let refreshSequence = 0;
   async function refresh(initial = false) {
@@ -203,6 +205,12 @@
   async function action(path: string, body: any = {}) {
     await api(path, "POST", body);
     await onchange();
+  }
+  async function unlink() {
+    await action(`/tracker/milestones/${milestoneID}/unlink`, {
+      exclude_from_import: excludeOnUnlink,
+    });
+    excludeOnUnlink = false;
   }
   async function resolve() {
     try {
@@ -364,12 +372,20 @@
               onclick={() => run(resolve)}>{t.resolve}</button
             >
           {/if}
-          {#if record.state !== "unlinked"}<button
-              disabled={busy}
-              onclick={() =>
-                run(() => action(`/tracker/milestones/${milestoneID}/unlink`))}
-              >{t.unlink}</button
-            >{/if}
+          {#if record.state === "unlinked"}
+            {#if record.excluded}<p>{t.excludedFromImport}</p>{/if}
+            <button disabled={busy}
+              onclick={() => run(() => action(`/tracker/milestones/${milestoneID}/relink`))}
+            >{t.relink}</button>
+          {:else}
+            <label>
+              <input type="checkbox" bind:checked={excludeOnUnlink} disabled={busy} />
+              {t.excludeOnUnlink}
+            </label>
+            <button disabled={busy}
+              onclick={() => run(unlink)}
+            >{t.unlink}</button>
+          {/if}
           <details>
             <summary>{t.mappings}</summary>
             <p class="hint">{t.mappingHint}</p>
@@ -651,6 +667,7 @@
             {#each preview.projects as p}<p>{p.name}</p>{/each}
             {#if preview.milestones.length}<ul>
                 {#each preview.milestones as item}<li>
+                  {#if item.relink}<strong>{t.relink}: </strong>{/if}
                     {item.issue_key}: {item.milestone.title} — {item.milestone
                       .planned_date}
                   </li>{/each}

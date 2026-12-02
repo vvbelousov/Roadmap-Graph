@@ -106,7 +106,7 @@ func (s *Server) trackerMilestone(id string) (m Milestone, e error) {
 }
 func (s *Server) trackerRecord(id string) (x TrackerRecord, e error) {
 	var baseline, conflicts string
-	e = s.db.QueryRow("SELECT external_id,issue_key,local_id,url,version,baseline,state,error,conflicts,project_id FROM tracker_records WHERE local_id=? AND state!='unlinked'", id).Scan(&x.ExternalID, &x.Key, &x.LocalID, &x.URL, &x.Version, &baseline, &x.State, &x.Error, &conflicts, &x.ProjectID)
+	e = s.db.QueryRow("SELECT external_id,issue_key,local_id,url,version,baseline,state,error,conflicts,project_id,binding_revision FROM tracker_records WHERE local_id=? AND state!='unlinked'", id).Scan(&x.ExternalID, &x.Key, &x.LocalID, &x.URL, &x.Version, &baseline, &x.State, &x.Error, &conflicts, &x.ProjectID, &x.BindingRevision)
 	if e == nil {
 		e = json.Unmarshal([]byte(baseline), &x.Baseline)
 	}
@@ -128,12 +128,12 @@ func (s *Server) issueContext(ctx context.Context, c TrackerConfig, m Milestone,
 	s.db.QueryRow("SELECT generation FROM tracker_outbox WHERE local_id=? AND kind='update'", m.ID).Scan(&scope.generation)
 	run.scope = scope
 	connection, _ := s.connectionConfig()
-	binding := jsonText([]any{x.ExternalID, x.ProjectID, x.Baseline, x.Conflicts})
+	binding := jsonText([]any{x.ExternalID, x.ProjectID, x.BindingRevision, x.Baseline, x.Conflicts})
 	run.validate = func() error {
 		current, e := s.resolveTrackerConfig(c.ProjectID)
 		conn, ce := s.connectionConfig()
 		record, re := s.trackerRecord(m.ID)
-		if e != nil || ce != nil || re != nil || !current.Enabled || jsonText(current) != jsonText(c) || jsonText(conn) != jsonText(connection) || binding != jsonText([]any{record.ExternalID, record.ProjectID, record.Baseline, record.Conflicts}) {
+		if e != nil || ce != nil || re != nil || !current.Enabled || jsonText(current) != jsonText(c) || jsonText(conn) != jsonText(connection) || binding != jsonText([]any{record.ExternalID, record.ProjectID, record.BindingRevision, record.Baseline, record.Conflicts}) {
 			return errTrackerStale
 		}
 		return nil

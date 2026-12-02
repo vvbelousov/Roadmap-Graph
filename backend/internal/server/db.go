@@ -27,7 +27,10 @@ var trackerGenerationMigration string
 //go:embed migrations/006_audit.sql
 var auditMigration string
 
-const schemaVersion = 6
+//go:embed migrations/007_tracker_exclusions.sql
+var trackerExclusionsMigration string
+
+const schemaVersion = 7
 
 func init() {
 	sql.Register("roadmap-sqlite3", &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
@@ -122,6 +125,13 @@ func OpenDB(path string) (*sql.DB, error) {
 		e = tx.QueryRow("SELECT count(*) FROM schema_migrations WHERE version=6").Scan(&applied)
 		if e == nil && applied == 0 {
 			_, e = tx.Exec(auditMigration)
+		}
+	}
+	if e == nil {
+		var applied int
+		e = tx.QueryRow("SELECT count(*) FROM schema_migrations WHERE version=7").Scan(&applied)
+		if e == nil && applied == 0 {
+			_, e = tx.Exec(trackerExclusionsMigration)
 		}
 	}
 	if e == nil {

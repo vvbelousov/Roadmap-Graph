@@ -11,7 +11,7 @@ import (
 )
 
 func TestTrackerBackupRestore(t *testing.T) {
-	for _, version := range []int{3, 4, 5, 6} {
+	for _, version := range []int{3, 4, 5, 6, 7} {
 		t.Run(fmt.Sprintf("v%d", version), func(t *testing.T) {
 			c, fake, cfg := trackerSetup(t)
 			fake.add("1", "Original")
@@ -84,6 +84,10 @@ func TestTrackerBackupRestore(t *testing.T) {
 				t.Fatalf("expected WAL: %q, %v", journalMode, err)
 			}
 			migrations := []string{}
+			if version < 7 {
+				migrations = append(migrations, "ALTER TABLE tracker_records DROP COLUMN binding_revision",
+					"ALTER TABLE tracker_records DROP COLUMN excluded", "DELETE FROM schema_migrations WHERE version=7")
+			}
 			if version < 6 {
 				for _, table := range []string{"projects", "milestones", "dependencies"} {
 					for _, action := range []string{"insert", "update", "delete"} {

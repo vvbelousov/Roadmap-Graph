@@ -91,7 +91,8 @@ All routes require the existing session and mutation CSRF header. Credentials ar
 | POST | `/api/projects/{id}/tracker/sync` | 202, schedules only this project's reconciliation; GET for results |
 | POST | `/api/projects/{id}/tracker/retry` | Resets only this project's outbox attempts/backoff; then synchronize |
 | POST | `/api/tracker/milestones/{id}/publish` | `{ "selection_id": "core-releases" }`; stable queue destination from the milestone's project only; 202 after durable enqueue |
-| POST | `/api/tracker/milestones/{id}/unlink` | Excludes the stable external identity and clears its pending work; retains both objects |
+| POST | `/api/tracker/milestones/{id}/unlink` | Detaches the binding and cancels pending work. Accepts optional `exclude_from_import` |
+| POST | `/api/tracker/milestones/{id}/relink` | Restores the retained binding and clears the import exclusion. Returns 409 if the binding cannot be restored |
 | POST | `/api/tracker/milestones/{id}/resolve` | `{ "revision": 7, "conflict_token": "token-from-status", "choices": { "title": "local", "description": "remote" } }`; choose every disputed field using the owning project's mapping |
 
 Settings GET returns revision 0 for an unsaved configuration. PUT requires that revision and returns the new one. Stale saves return 409; reload and review before retrying. Shared settings contain no selections or mappings, and project selections contain only stable `id`, `queue`, and `query` (no `project_id`/`new_project`). Unknown/legacy fields return 400. Nonexistent project IDs return 404. Legacy global `/api/tracker/preview` and `/api/tracker/import` return 410; they cannot overwrite project mappings.
@@ -134,7 +135,9 @@ No credentials or remote payloads are returned. This history survives removal of
 an active outbox operation and deletion of the milestone or project.
 
 - `POST /api/tracker/milestones/{id}/unlink` cancels executable intent and preserves
-  publication identity. `cancelled_before_attempt` means no creation was attempted;
+  publication identity. Pass `{"exclude_from_import":false}` to allow a later
+  confirmed import to relink the same milestone. Omitting the flag preserves the
+  previous API default (excluded). `cancelled_before_attempt` means no creation was attempted;
   `cancelled_requires_recovery` means the remote outcome remains uncertain.
 - `POST /api/tracker/milestones/{id}/recover` searches the original publication
   identity or fetches the confirmed issue ID. It performs no remote mutations and

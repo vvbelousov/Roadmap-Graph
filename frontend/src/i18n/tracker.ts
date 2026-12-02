@@ -123,7 +123,10 @@ export const trackerEn = {
   keepLocal: "Keep Roadmap value",
   keepRemote: "Keep Tracker value",
   resolve: "Resolve selected values",
-  unlink: "Unlink and exclude from future imports",
+  unlink: "Unlink",
+  excludeOnUnlink: "Exclude from future imports",
+  excludedFromImport: "Excluded from imports",
+  relink: "Link again",
   mappingHint:
     "Unmapped fields remain local. Read-only mapped fields must be changed in Tracker or unlinked first.",
   destination: "Destination queue",
@@ -145,6 +148,7 @@ export const trackerEn = {
   states: {
     synchronized: "Synchronized",
     pending_upload: "Pending upload",
+    pending_reconcile: "Awaiting synchronization",
     error: "Error",
     conflict: "Conflict",
     unlinked: "Unlinked",
@@ -283,7 +287,10 @@ export const trackerRu: typeof trackerEn = {
   keepLocal: "Сохранить значение дорожной карты",
   keepRemote: "Сохранить значение Трекера",
   resolve: "Применить выбранные значения",
-  unlink: "Отключить связь и исключить из импорта",
+  unlink: "Отвязать",
+  excludeOnUnlink: "Исключить из будущих импортов",
+  excludedFromImport: "Исключено из импорта",
+  relink: "Привязать снова",
   mappingHint:
     "Ненастроенные поля остаются локальными. Поля только для чтения меняются в Трекере или после отключения связи.",
   destination: "Очередь назначения",
@@ -306,6 +313,7 @@ export const trackerRu: typeof trackerEn = {
   states: {
     synchronized: "Синхронизировано",
     pending_upload: "Ожидает отправки",
+    pending_reconcile: "Ожидает синхронизации",
     error: "Ошибка",
     conflict: "Конфликт",
     unlinked: "Не связано",
@@ -323,6 +331,9 @@ export const trackerRu: typeof trackerEn = {
 
 // Backend diagnostics remain stable for API clients; translate them at the UI boundary.
 const messagesRu: Record<string, string> = {
+  "Issue is excluded from imports": "Задача исключена из импорта",
+  "No restorable Tracker binding in this project, or publication recovery is required":
+    "В этом проекте нет привязки для восстановления или нужно восстановить публикацию",
   "Tracker conflict changed; review the current values":
     "Конфликт Трекера изменился. Проверьте текущие значения.",
   "Settings changed in another session; reload before saving":
