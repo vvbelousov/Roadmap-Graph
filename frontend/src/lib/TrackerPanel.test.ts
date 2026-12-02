@@ -408,6 +408,26 @@ describe("Tracker UI", () => {
       ),
     );
   });
+  it("shows a sending operation and a scheduled retry for a milestone", async () => {
+    const data = state();
+    const status = {
+      ...data,
+      active_operation: { local_id: "m1", kind: "update" },
+      retry_after: Math.floor(Date.now() / 1000) + 3600,
+      outbox: [
+        { local_id: "m1", kind: "update", attempts: 0 },
+        { local_id: "m1", kind: "links", attempts: 1 },
+        { local_id: "m1", kind: "publish", attempts: 0, deferred: true },
+      ],
+    };
+    const api = vi.fn(async () => structuredClone(status));
+    render(TrackerPanel, {
+      props: { api, projectID: "p1", lang: "en", milestoneID: "m1" },
+    });
+    await screen.findByText("Sending to Tracker…");
+    expect(screen.getAllByText(/^Next retry:/)).toHaveLength(1);
+  });
+
   it("allows cancelling a retained publication while project synchronization is disabled", async () => {
     const data = state();
     data.outbox = [

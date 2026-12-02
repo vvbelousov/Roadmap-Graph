@@ -12,12 +12,20 @@ import (
 var errTrackerStale = errors.New("local Tracker context changed during request; reconciliation will retry")
 var errTrackerNeedsReconciliation = errors.New("upload deferred to periodic or manual Tracker reconciliation")
 
+type trackerActiveOperation struct {
+	LocalID   string `json:"local_id"`
+	ProjectID string `json:"project_id"`
+	Kind      string `json:"kind"`
+}
+
 type trackerRunKey struct{}
 type trackerRun struct {
-	epoch    uint64
-	validate func() error
-	requests *int
-	scope    *trackerIssueScope
+	epoch        uint64
+	validate     func() error
+	afterRequest func() error
+	requests     *int
+	scope        *trackerIssueScope
+	operation    *trackerActiveOperation
 }
 type trackerIssueScope struct {
 	localID, externalID string
@@ -42,15 +50,27 @@ func (s *Server) trackerNetwork(ctx context.Context, call func() error) error {
 	if e := s.validateTrackerRun(run); e != nil {
 		return e
 	}
+	if run.operation != nil {
+		s.trackerActive.Store(run.operation)
+	}
 	s.writeMu.Unlock()
 	e := call()
 	s.writeMu.Lock()
+	if run.operation != nil {
+		s.trackerActive.Store(nil)
+	}
 	// Retain connection-wide cooldown even when a local edit invalidated results.
 	if httpCode(e) == 401 || httpCode(e) == 429 {
 		s.db.Exec("INSERT INTO tracker_retry VALUES('tracker',?) ON CONFLICT(id) DO UPDATE SET next_attempt=max(next_attempt,excluded.next_attempt)", retryTime(e, time.Now().Add(time.Minute).Unix()))
 	}
 	if stale := s.validateTrackerRun(run); stale != nil {
 		return stale
+	}
+	if e == nil && run.afterRequest != nil {
+		if e = run.afterRequest(); e != nil {
+			return e
+		}
+		return s.validateTrackerRun(run)
 	}
 	return e
 }
@@ -124,7 +144,7 @@ func (s *Server) refreshIssueContext(ctx context.Context, c TrackerConfig, m Mil
 
 // A selection search only depends on the connection and the project's mapping.
 // Local records are loaded after the search returns.
-func (s *Server) trackerSelectionContext(ctx context.Context, c TrackerConfig) context.Context {
+func (s *Server) trackerSelectionContext(ctx context.Context, c TrackerConfig, attempted map[string]bool) context.Context {
 	parent := trackerRunFrom(ctx)
 	if parent == nil {
 		return ctx
@@ -136,6 +156,11 @@ func (s *Server) trackerSelectionContext(ctx context.Context, c TrackerConfig) c
 			return errTrackerStale
 		}
 		return nil
+	}
+	// Run one targeted field update at a time between pages. Other operation
+	// types can change selection membership or the dependency snapshot.
+	run.afterRequest = func() error {
+		return s.processTrackerOutboxLocked(ctx, 1, attempted)
 	}
 	return context.WithValue(ctx, trackerRunKey{}, &run)
 }
@@ -149,14 +174,23 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 	defer s.trackerRunMu.Unlock()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	_ = s.processTrackerOutboxLocked(ctx, 32, nil)
+}
+
+// The caller owns both writeMu and trackerRunMu. A non-nil attempted map limits
+// the slice to field updates and records issues whose search data may be stale.
+func (s *Server) processTrackerOutboxLocked(ctx context.Context, limit int, attempted map[string]bool) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	connection, err := s.connectionConfig()
 	if err != nil || !connection.Enabled {
-		return
+		return nil
 	}
 	var cooldown int64
 	s.db.QueryRow("SELECT next_attempt FROM tracker_retry WHERE id='tracker'").Scan(&cooldown)
 	if cooldown > time.Now().Unix() {
-		return
+		return nil
 	}
 	type operation struct {
 		id, local, kind, project, payload string
@@ -166,9 +200,10 @@ func (s *Server) processTrackerOutbox(ctx context.Context) {
 	rows, e := s.db.Query(`SELECT o.id,o.local_id,o.kind,o.project_id,o.payload,o.generation,o.attempts
 FROM tracker_outbox o JOIN tracker_project_config p ON p.project_id=o.project_id
 WHERE o.attempts<8 AND o.next_attempt<=? AND o.error!=? AND json_extract(p.config,'$.enabled')=1
-ORDER BY o.next_attempt,o.rowid LIMIT 32`, time.Now().Unix(), errTrackerNeedsReconciliation.Error())
+AND (? OR o.kind='update')
+ORDER BY o.next_attempt,o.rowid LIMIT ?`, time.Now().Unix(), errTrackerNeedsReconciliation.Error(), attempted == nil, limit)
 	if e != nil {
-		return
+		return nil
 	}
 	ops := []operation{}
 	for rows.Next() {
@@ -181,7 +216,7 @@ ORDER BY o.next_attempt,o.rowid LIMIT 32`, time.Now().Unix(), errTrackerNeedsRec
 	rows.Close()
 	for _, op := range ops {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		// A previous operation or local write can invalidate this batch snapshot.
 		var current int
@@ -190,6 +225,7 @@ ORDER BY o.next_attempt,o.rowid LIMIT 32`, time.Now().Unix(), errTrackerNeedsRec
 		}
 		// Previous operations can have changed baselines or produced new intents.
 		opctx := s.trackerContext(ctx)
+		trackerRunFrom(opctx).operation = &trackerActiveOperation{LocalID: op.local, ProjectID: op.project, Kind: op.kind}
 		c, err := s.resolveTrackerConfig(op.project)
 		if err != nil || !c.Enabled {
 			continue
@@ -211,6 +247,9 @@ ORDER BY o.next_attempt,o.rowid LIMIT 32`, time.Now().Unix(), errTrackerNeedsRec
 					break
 				}
 				opctx = s.issueContext(opctx, c, m, x)
+				if attempted != nil {
+					attempted[x.ExternalID] = true
+				}
 				var issue map[string]any
 				issue, err = s.trackerIssue(opctx, c, x.ExternalID)
 				if err == nil {
@@ -248,9 +287,10 @@ ORDER BY o.next_attempt,o.rowid LIMIT 32`, time.Now().Unix(), errTrackerNeedsRec
 			s.db.Exec("UPDATE tracker_outbox SET error=?,attempts=attempts+1,next_attempt=? WHERE id=? AND generation=? AND attempts=?", err.Error(), retryTime(err, time.Now().Add(30*time.Second).Unix()), op.id, op.generation, op.attempts)
 		}
 		if httpCode(err) == 401 || httpCode(err) == 429 {
-			return
+			return err
 		}
 	}
+	return nil
 }
 
 // Queue identity is explicit in an issue response. Arbitrary query membership

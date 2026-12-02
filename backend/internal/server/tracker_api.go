@@ -121,7 +121,7 @@ func (s *Server) trackerStatus(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "Database error")
 			return
 		}
-		ops = append(ops, map[string]any{"local_id": local, "kind": kind, "attempts": attempts, "next_attempt": next, "error": err, "project_id": project, "selection_id": selection})
+		ops = append(ops, map[string]any{"local_id": local, "kind": kind, "attempts": attempts, "next_attempt": next, "deferred": err == errTrackerNeedsReconciliation.Error(), "error": err, "project_id": project, "selection_id": selection})
 	}
 	rows.Close()
 	summary := []map[string]any{}
@@ -157,7 +157,16 @@ func (s *Server) trackerStatus(w http.ResponseWriter, r *http.Request) {
 		publications = append(publications, map[string]string{"selection_id": selection, "local_id": local, "project_id": project, "state": state, "issue_key": key, "url": issueURL, "error": msg})
 	}
 	recoveryRows.Close()
-	respond(w, 200, map[string]any{"publications": publications, "config": config, "connection": g, "configured": configured, "token_available": os.Getenv("ROADMAP_TRACKER_TOKEN") != "", "project_id": id, "projects": summary, "records": filtered, "outbox": ops, "last_success": last, "last_error": msg, "warning": warning, "running": until > time.Now().Unix()})
+	active := s.trackerActive.Load()
+	if active != nil && id != "" && active.ProjectID != id {
+		active = nil
+	}
+	var retryAfter int64
+	if e = s.db.QueryRow("SELECT next_attempt FROM tracker_retry WHERE id='tracker'").Scan(&retryAfter); e != nil && e != sql.ErrNoRows {
+		fail(w, 500, "Database error")
+		return
+	}
+	respond(w, 200, map[string]any{"active_operation": active, "retry_after": retryAfter, "publications": publications, "config": config, "connection": g, "configured": configured, "token_available": os.Getenv("ROADMAP_TRACKER_TOKEN") != "", "project_id": id, "projects": summary, "records": filtered, "outbox": ops, "last_success": last, "last_error": msg, "warning": warning, "running": until > time.Now().Unix()})
 }
 func (s *Server) configureTracker(w http.ResponseWriter, r *http.Request) {
 	var g TrackerConnectionConfig

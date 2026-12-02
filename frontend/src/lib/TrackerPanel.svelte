@@ -67,6 +67,13 @@
   let pending = $derived(
     data?.outbox?.filter((o: any) => o.local_id === milestoneID) || [],
   );
+  function retryAt(operation: any) {
+    if (operation.deferred || operation.attempts >= 8) return "";
+    const timestamp = Math.max(operation.next_attempt || 0, data?.retry_after || 0);
+    return timestamp * 1000 > Date.now()
+      ? new Date(timestamp * 1000).toLocaleString(lang)
+      : "";
+  }
   let publication = $derived(
     data?.publications?.find((p: any) => p.local_id === milestoneID),
   );
@@ -406,7 +413,14 @@
             >{t.cancelPublication}</button
           >
         {/if}
-        {#each pending as op}{#if op.error}<p role="alert">
+        {#each pending as op}
+          {@const next = retryAt(op)}
+          {#if data.active_operation?.local_id === op.local_id && data.active_operation?.kind === op.kind}
+            <p role="status">{t.sending}</p>
+          {:else if next}
+            <p>{t.nextRetry}: {next}</p>
+          {/if}
+          {#if op.error}<p role="alert">
               {trackerMessage(op.error, lang)} ({op.attempts}/8)
             </p>{/if}{/each}
       {:else}
@@ -739,7 +753,14 @@
             {/if}
           {/if}
         {/each}
-        {#each data.outbox as op}{#if op.error}<p role="alert">
+        {#each data.outbox as op}
+          {@const next = retryAt(op)}
+          {#if data.active_operation?.local_id === op.local_id && data.active_operation?.kind === op.kind}
+            <p role="status">{t.sending}</p>
+          {:else if next}
+            <p>{t.nextRetry}: {next}</p>
+          {/if}
+          {#if op.error}<p role="alert">
               {op.kind}: {trackerMessage(op.error, lang)} ({op.attempts}/8)
             </p>{/if}{/each}
       {/if}

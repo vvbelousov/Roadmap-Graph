@@ -202,8 +202,16 @@ selection membership has been verified, including query selections. Manual reque
 are coalesced; different queued project requests combine into one connection-wide
 run. The single worker serializes reconciliation and uploads. A selection search
 validates the connection and that project's configuration between remote requests,
-then loads current local graph state. Other broad operations still discard stale
-results after concurrent writes. Periodic runs retry stale results after a short delay.
+then loads current local graph state. After each successful search request the worker
+can process one due field update by stable issue ID, then resume pagination. It
+rereads any issue attempted during that search before reconciling its fields, since
+a previously returned page may contain stale values. Publication and link uploads
+continue through their normal paths. A connection-wide authentication or rate-limit
+response still pauses the worker. Other broad operations discard stale results
+after concurrent writes. Periodic runs retry stale results after a short delay.
+The Tracker panel shows outgoing requests in flight, errors, and scheduled retry
+times. Query-only matches deferred to reconciliation and exhausted attempts have
+no scheduled targeted retry.
 
 The global write mutex protects only local snapshots and short local transactions.
 Every Tracker network boundary releases it, then validates the captured state after
