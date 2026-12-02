@@ -2,7 +2,7 @@
 
 ## Boundaries
 
-One deployment unit: a Go HTTP server and its static Svelte/Vite production build. SQLite is the only data service. The Go SQLite driver uses CGO, so the Debian build and runtime stages share a compatible libc. No Redis or separate workers are required. An optional in-process poller connects to the official Yandex Tracker API; local use requires no external account.
+One deployment unit: a Go HTTP server and its static Svelte/Vite production build. SQLite is the only data service. The Go SQLite driver uses CGO, so the Debian build and runtime stages share a compatible libc. No Redis or separate workers are required. An optional in-process worker connects to the official Yandex Tracker API; local use requires no external account.
 
 The UI loads `/api/graph` as one consistent rendering input. SVG is used for timeline lanes, markers and directed connections. Dates are calendar values `YYYY-MM-DD`, not user-local midnight timestamps. All lanes share the same date-to-X mapping; reordering only changes Y coordinates.
 
@@ -30,6 +30,6 @@ Keep date semantics and dependency direction stable in API versions. The optiona
 
 ## Tracker synchronization
 
-Migration 2 stores connection configuration and retry cooldowns without credentials, stable issue identity, acknowledged field baselines, conflicts, a transactional outbox, link presence baselines and expiring import snapshots in SQLite. The existing process runs polling with a connection lease and bounded execution; network requests never occur inside SQLite transactions. Local graph edits and their outgoing intent commit together. A three-way merge precedes every upload. Remote issue creation uses a persisted unique key and recovery lookup.
+Migration 2 stores connection configuration and retry cooldowns without credentials, stable issue identity, acknowledged field baselines, conflicts, a transactional outbox, link presence baselines and expiring import snapshots in SQLite. Migration 3 adds project-owned mapping and operation context, migration 4 adds entity revisions and the publication journal, and migration 5 adds outbox generations. Local graph edits and their outgoing intent commit together. The worker targets changed issue IDs and dependency endpoints, releasing the write mutex across Tracker requests. Periodic and manual reconciliation use the configured selections and a connection lease. Network requests run outside SQLite transactions. Issue field uploads use a three-way merge, and remote issue creation uses a persisted unique key and recovery lookup.
 
 See [Tracker architecture and operational limits](TRACKER.md) for ownership, recovery, direction semantics, request pacing and non-atomic distributed operations.
