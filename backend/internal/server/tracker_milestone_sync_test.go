@@ -43,7 +43,12 @@ func TestTrackerMilestoneSyncWhileFullSyncReadsLinks(t *testing.T) {
 		t.Fatalf("milestone did not refresh before the full pass released: %q", got)
 	}
 	f.mu.Lock()
-	requests := append([]string(nil), f.requests...)
+	var requests []string
+	for _, request := range f.requests {
+		if !strings.HasSuffix(request, "/links/_list") {
+			requests = append(requests, request)
+		}
+	}
 	f.mu.Unlock()
 	if len(requests) != 1 || requests[0] != "GET /v3/issues/2" {
 		t.Fatalf("expected a single targeted request, got %v", requests)

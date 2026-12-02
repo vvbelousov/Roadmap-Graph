@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,7 +27,7 @@ type trackerRun struct {
 	skipEpoch    bool
 	validate     func() error
 	afterRequest func() error
-	requests     *int
+	requests     *atomic.Int64
 	scope        *trackerIssueScope
 	operation    *trackerActiveOperation
 }
@@ -39,7 +40,7 @@ type trackerIssueScope struct {
 // The caller holds writeMu for local work only. Network boundaries release it,
 // then validate the captured context before allowing any local result to commit.
 func (s *Server) trackerContext(ctx context.Context) context.Context {
-	return context.WithValue(ctx, trackerRunKey{}, &trackerRun{epoch: s.trackerEpoch, requests: new(int)})
+	return context.WithValue(ctx, trackerRunKey{}, &trackerRun{epoch: s.trackerEpoch, requests: new(atomic.Int64)})
 }
 func trackerRunFrom(ctx context.Context) *trackerRun {
 	v, _ := ctx.Value(trackerRunKey{}).(*trackerRun)
@@ -328,7 +329,7 @@ ORDER BY o.next_attempt,o.rowid LIMIT ?`, time.Now().Unix(), errTrackerNeedsReco
 		if err == nil && record.State == "error" {
 			s.db.Exec("UPDATE tracker_outbox SET next_attempt=? WHERE id=? AND generation=? AND attempts=0", time.Now().Add(time.Duration(max(30, c.Interval))*time.Second).Unix(), op.id, op.generation)
 		}
-		slog.InfoContext(ctx, "Tracker outgoing operation", "kind", op.kind, "project_id", op.project, "local_id", op.local, "external_id", record.ExternalID, "conflicts", len(record.Conflicts), "attempt", op.attempts+1, "duration_ms", time.Since(started).Milliseconds(), "remote_requests", *run.requests, "retry", err != nil, "stale", errors.Is(err, errTrackerStale))
+		slog.InfoContext(ctx, "Tracker outgoing operation", "kind", op.kind, "project_id", op.project, "local_id", op.local, "external_id", record.ExternalID, "conflicts", len(record.Conflicts), "attempt", op.attempts+1, "duration_ms", time.Since(started).Milliseconds(), "remote_requests", run.requests.Load(), "retry", err != nil, "stale", errors.Is(err, errTrackerStale))
 		if err != nil && !errors.Is(err, errTrackerStale) {
 			s.db.Exec("UPDATE tracker_outbox SET error=?,attempts=attempts+1,next_attempt=? WHERE id=? AND generation=? AND attempts=?", err.Error(), retryTime(err, time.Now().Add(30*time.Second).Unix()), op.id, op.generation, op.attempts)
 		}

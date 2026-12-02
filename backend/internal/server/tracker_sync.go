@@ -334,7 +334,7 @@ func (s *Server) syncTracker(ctx context.Context, requested TrackerConfig) error
 	ctx = s.trackerContext(ctx)
 	started := time.Now()
 	e := s.syncTrackerLocked(ctx, requested)
-	slog.InfoContext(ctx, "Tracker incoming reconciliation", "project_id", requested.ProjectID, "duration_ms", time.Since(started).Milliseconds(), "remote_requests", *trackerRunFrom(ctx).requests, "retry", e != nil, "stale", errors.Is(e, errTrackerStale))
+	slog.InfoContext(ctx, "Tracker incoming reconciliation", "project_id", requested.ProjectID, "duration_ms", time.Since(started).Milliseconds(), "remote_requests", trackerRunFrom(ctx).requests.Load(), "retry", e != nil, "stale", errors.Is(e, errTrackerStale))
 	return e
 }
 func (s *Server) syncTrackerLocked(ctx context.Context, requested TrackerConfig) (err error) {
@@ -364,7 +364,7 @@ func (s *Server) syncTrackerLocked(ctx context.Context, requested TrackerConfig)
 	}
 	defer func() {
 		if next := retryTime(err, 0); next > 0 {
-			s.db.Exec("INSERT INTO tracker_retry VALUES('tracker',?) ON CONFLICT(id) DO UPDATE SET next_attempt=excluded.next_attempt", next)
+			s.db.Exec("INSERT INTO tracker_retry VALUES('tracker',?) ON CONFLICT(id) DO UPDATE SET next_attempt=max(next_attempt,excluded.next_attempt)", next)
 		}
 		msg := ""
 		success := ""
@@ -463,6 +463,21 @@ func (s *Server) verifyOutboxContext(c TrackerConfig) error {
 	}
 	return nil
 }
+
+// Each phase reports attempts, including retries, on the full sync's own context.
+func trackerPhase(ctx context.Context, project, name string) func() {
+	run := trackerRunFrom(ctx)
+	if run == nil {
+		return func() {}
+	}
+	started := time.Now()
+	before := run.requests.Load()
+	return func() {
+		slog.InfoContext(ctx, "Tracker sync phase", "project_id", project, "phase", name,
+			"duration_ms", time.Since(started).Milliseconds(), "remote_requests", run.requests.Load()-before)
+	}
+}
+
 func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error {
 	var e error
 	for _, sel := range c.Selections {
@@ -470,10 +485,14 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 			return e
 		}
 	}
+	finish := trackerPhase(ctx, c.ProjectID, "publication")
 	publicationErr := s.publishPending(ctx, c, "")
+	finish()
 	if errors.Is(publicationErr, errTrackerStale) || httpCode(publicationErr) == 401 || httpCode(publicationErr) == 429 {
 		return publicationErr
 	}
+	finish = trackerPhase(ctx, c.ProjectID, "selection")
+	defer func() { finish() }()
 	selected := map[string]map[string]any{}
 	attempted := map[string]bool{}
 	s.trackerScanRefresh = attempted
@@ -496,6 +515,8 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 			selected[id] = v
 		}
 	}
+	finish()
+	finish = trackerPhase(ctx, c.ProjectID, "fields")
 	if run := trackerRunFrom(ctx); run != nil {
 		run.epoch = s.trackerEpoch
 	}
@@ -563,6 +584,8 @@ func (s *Server) syncProjectTracker(ctx context.Context, c TrackerConfig) error 
 	if e != nil {
 		return e
 	}
+	finish()
+	finish = func() {} // Dependency read and application report separately.
 	if e = s.reconcileEdges(ctx, c, locals); e != nil {
 		if errors.Is(e, errTrackerStale) {
 			return e

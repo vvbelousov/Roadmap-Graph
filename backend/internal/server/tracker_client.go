@@ -145,7 +145,7 @@ func (c *trackerClient) request(ctx context.Context, cfg TrackerConfig, method, 
 		req.Header.Set("Content-Type", "application/json")
 		started := time.Now()
 		if run := trackerRunFrom(ctx); run != nil {
-			(*run.requests)++
+			run.requests.Add(1)
 		}
 		resp, e := c.http.Do(req)
 		status := 0
