@@ -58,7 +58,9 @@ test("milestone details previews and applies a date without leaving the graph", 
   const project = await create("projects", { name: "Inline review fixture", slug: "inline-review", color: "#5791dc" });
   const a = await create("milestones", { title: "Inline prerequisite", project_id: project.id, planned_date: "2027-03-10", milestone_type: "release", status: "planned" });
   const b = await create("milestones", { title: "Inline dependent", project_id: project.id, planned_date: "2027-03-05", milestone_type: "release", status: "planned" });
-  await create("dependencies", { prerequisite_milestone_id: a.id, dependent_milestone_id: b.id, dependency_type: "requires" });
+  const upstream = await create("milestones", { title: "Inline upstream", project_id: project.id, planned_date: "2027-03-04", milestone_type: "release", status: "planned" });
+  const outgoing = await create("dependencies", { prerequisite_milestone_id: a.id, dependent_milestone_id: b.id, dependency_type: "requires" });
+  const incoming = await create("dependencies", { prerequisite_milestone_id: upstream.id, dependent_milestone_id: a.id, dependency_type: "requires" });
   await page.reload();
   await page.getByRole("button", { name: a.title, exact: true }).press("Enter");
   const details = page.getByRole("complementary", { name: "Milestone details" });
@@ -67,11 +69,38 @@ test("milestone details previews and applies a date without leaving the graph", 
   const apply = details.getByRole("button", { name: "Apply date", exact: true });
   const readDate = async () => (await (await page.request.get(`/api/milestones/${a.id}`)).json()).planned_date;
 
+  const ghost = page.getByTestId("date-preview-marker");
+  const marker = page.locator(`[data-id="${a.id}"] circle`).first();
+  const savedLink = page.getByTestId("dependency-edge").and(page.locator(`[data-dependency-id="${outgoing.id}"]`));
+  const links = page.getByTestId("preview-dependency");
+  const originalX = await marker.getAttribute("cx");
+  const originalPath = await savedLink.getAttribute("d");
+  await expect(ghost).toHaveCount(0);
   await expect(proposed).toHaveValue(a.planned_date);
   await proposed.fill("2027-03-01");
   await preview.click();
   await expect(details.getByRole("heading", { name: "Cleared conflicts (1)" })).toBeVisible();
   expect(await readDate()).toBe(a.planned_date);
+  await expect(ghost).toHaveAttribute("data-date", "2027-03-01");
+  expect(Number(await ghost.getAttribute("cx"))).toBeLessThan(Number(originalX));
+  await expect(marker).toHaveAttribute("cx", originalX!);
+  await expect(savedLink).toHaveAttribute("d", originalPath!);
+  await expect(links).toHaveCount(2);
+  const movedLink = links.and(page.locator(`[data-dependency-id="${outgoing.id}"]`));
+  await expect(movedLink).toHaveAttribute("data-effect", "better");
+  expect(await movedLink.getAttribute("d")).not.toBe(originalPath);
+  await expect(links.and(page.locator(`[data-dependency-id="${incoming.id}"]`))).toHaveAttribute("data-effect", "worse");
+
+  await proposed.fill("2023-01-15");
+  await expect(ghost).toHaveCount(0);
+  await preview.click();
+  await expect(ghost).toHaveAttribute("data-date", "2023-01-15");
+  const previewX = Number(await ghost.getAttribute("cx"));
+  expect(previewX).toBeGreaterThan(0);
+  expect(previewX).toBeLessThan(Number(await page.locator("svg.timeline").getAttribute("width")));
+  await details.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(ghost).toHaveCount(0);
+  await expect(marker).toHaveAttribute("cx", originalX!);
 
   await proposed.fill("2027-03-02");
   await expect(apply).toHaveCount(0);
@@ -83,12 +112,16 @@ test("milestone details previews and applies a date without leaving the graph", 
   await apply.click();
   await expect(details.getByRole("alert")).toContainText("Preview the scenario again");
   await expect(proposed).toHaveValue("2027-03-02");
+  await expect(ghost).toHaveCount(0);
   await expect(apply).toHaveCount(0);
   expect(await readDate()).toBe(a.planned_date);
 
   await preview.click();
   await apply.click();
   await expect(details.getByRole("status")).toContainText("Dates saved.");
+  await expect(ghost).toHaveCount(0);
+  await expect(links).toHaveCount(0);
+  await expect(marker).not.toHaveAttribute("cx", originalX!);
   await expect(details).toBeVisible();
   await expect(page.locator("svg.timeline")).toBeVisible();
   expect(await readDate()).toBe("2027-03-02");
