@@ -98,7 +98,7 @@ func (s *Server) outgoingTrackerLinks(ctx context.Context, c TrackerConfig, opID
 				return fmt.Errorf("Dependency upload paused: endpoint outside the configured queue selections")
 			}
 		}
-		remote, _, e := s.remoteEdges(ctx, c, locals)
+		remote, _, e := s.remoteEdges(ctx, c, locals, 1)
 		if e != nil {
 			return e
 		}
@@ -126,7 +126,7 @@ func (s *Server) outgoingTrackerLinks(ctx context.Context, c TrackerConfig, opID
 			if e != nil {
 				return e
 			}
-			remote, _, e = s.remoteEdges(ctx, c, locals)
+			remote, _, e = s.remoteEdges(ctx, c, locals, 1)
 			if e != nil {
 				return e
 			}

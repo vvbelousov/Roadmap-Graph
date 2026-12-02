@@ -29,103 +29,21 @@ type trackerEdge struct {
 }
 
 func (s *Server) fetchEdges(ctx context.Context, c TrackerConfig, locals map[string]string) (map[string]Dependency, []TrackerNotice, error) {
-	remote, w, e := s.remoteEdges(ctx, c, locals)
+	remote, w, e := s.remoteEdges(ctx, c, locals, 1)
 	out := map[string]Dependency{}
 	for k, v := range remote {
 		out[k] = v.Dependency
 	}
 	return out, w, e
 }
-func (s *Server) remoteEdges(ctx context.Context, c TrackerConfig, locals map[string]string) (map[string]trackerEdge, []TrackerNotice, error) {
-	out := map[string]trackerEdge{}
-	warnings := []TrackerNotice{}
-
-	types := []string{}
-	for _, m := range c.Links {
-		types = append(types, m.Type)
-	}
-	ids := []string{}
-	for id := range locals {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		sourceCfg, e := s.localTrackerContext(c, locals[id])
-		if e != nil {
-			return nil, warnings, e
-		}
-		if !sourceCfg.Enabled {
-			continue
-		}
-		types = []string{}
-		for _, mapping := range sourceCfg.Links {
-			types = append(types, mapping.Type)
-		}
-		if len(types) == 0 {
-			continue
-		}
-		for page := 1; page <= 10000; page++ {
-			var v struct {
-				Links []trackerRemoteLink `json:"links"`
-			}
-			_, e := s.trackerRequest(ctx, c, "POST", fmt.Sprintf("%s/links/_list?perPage=100&page=%d", issuePath(id), page), map[string]any{"fields": []string{}, "linkTypes": types}, &v)
-			if e != nil {
-				return nil, warnings, e
-			}
-			for _, l := range v.Links {
-				for _, m := range sourceCfg.Links {
-					if m.Type != l.Type.ID {
-						continue
-					}
-					other, ok := locals[l.Object.ID]
-					if !ok {
-						if sourceCfg.ProjectID != c.ProjectID {
-							continue
-						}
-						warnings = append(warnings, TrackerNotice{Key: id, Reason: "linked issue outside selection: " + l.Object.Key})
-						continue
-					}
-					if l.Direction != "inward" && l.Direction != "outward" {
-						return nil, warnings, fmt.Errorf("unknown link direction")
-					}
-					a, b := locals[id], other
-					if l.Direction != m.Direction {
-						a, b = b, a
-					}
-					d := Dependency{PrerequisiteID: a, DependentID: b, Type: m.LocalType}
-					k := edgeKey(d)
-					otherCfg, e := s.localTrackerContext(c, other)
-					if e != nil {
-						return nil, warnings, e
-					}
-					if sourceCfg.ProjectID != c.ProjectID && otherCfg.ProjectID != c.ProjectID {
-						continue
-					}
-					if e = compatibleLink(sourceCfg, otherCfg, m); e != nil {
-						warnings = append(warnings, TrackerNotice{Key: id, Reason: e.Error(), EdgeKey: k})
-						continue
-					}
-					if d.Type == "related_to" {
-						d = parseEdge(k)
-					}
-					out[k] = trackerEdge{d, id, fmt.Sprint(l.ID), m}
-				}
-			}
-			if len(v.Links) < 100 {
-				break
-			}
-			if page == 10000 {
-				return nil, warnings, fmt.Errorf("link pagination limit")
-			}
-		}
-	}
-	return out, warnings, nil
-}
 func (s *Server) reconcileEdges(ctx context.Context, c TrackerConfig, locals map[string]string) error {
-	remote, warnings, e := s.remoteEdges(ctx, c, locals)
+	finish := trackerPhase(ctx, c.ProjectID, "dependency_read")
+	remote, warnings, e := s.remoteEdges(ctx, c, locals, trackerLinkReadWorkers)
+	finish()
 	if e != nil {
 		return e
 	}
+	defer trackerPhase(ctx, c.ProjectID, "dependency_apply")()
 	g, e := s.graph()
 	if e != nil {
 		return e
