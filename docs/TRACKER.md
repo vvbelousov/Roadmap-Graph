@@ -200,9 +200,10 @@ they search configured selections, merge incoming fields, and reconcile dependen
 These paths retain the existing ability to converge outgoing differences after
 selection membership has been verified, including query selections. Manual requests
 are coalesced; different queued project requests combine into one connection-wide
-run. The single worker serializes reconciliation and uploads. A new local mutation
-invalidates a broad search at the next page boundary, allowing queued outgoing work
-to proceed without finishing that queue enumeration.
+run. The single worker serializes reconciliation and uploads. A selection search
+validates the connection and that project's configuration between remote requests,
+then loads current local graph state. Other broad operations still discard stale
+results after concurrent writes. Periodic runs retry stale results after a short delay.
 
 The global write mutex protects only local snapshots and short local transactions.
 Every Tracker network boundary releases it, then validates the captured state after

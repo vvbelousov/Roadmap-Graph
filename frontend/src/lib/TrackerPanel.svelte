@@ -70,24 +70,33 @@
   let publication = $derived(
     data?.publications?.find((p: any) => p.local_id === milestoneID),
   );
-  let conflictSignature = $derived(JSON.stringify(record?.conflicts || {}));
   $effect(() => {
     milestoneID;
-    conflictSignature;
     choices = {};
   });
+  let refreshSequence = 0;
   async function refresh(initial = false) {
+    const sequence = ++refreshSequence;
     try {
       const d = await api(trackerPath());
+      if (sequence !== refreshSequence) return;
       const changed =
         data && JSON.stringify(data.records) !== JSON.stringify(d.records);
+      const next = d.records?.find((r: any) => r.local_id === milestoneID);
+      if (next?.conflict_token !== record?.conflict_token) {
+        // Keep choices only where the displayed conflict values still match.
+        choices = Object.fromEntries(
+          Object.entries(choices).filter(([field]) =>
+            next?.conflicts?.[field] &&
+            JSON.stringify(next.conflicts[field]) === JSON.stringify(record?.conflicts?.[field]),
+          ),
+        );
+      }
       data = d;
       if (changed && !initial) await onchange();
-      if (initial) {
-        applyConfig(d.config);
-      }
+      if (initial || !config) applyConfig(d.config);
     } catch (e) {
-      error = String(e);
+      if (sequence === refreshSequence) error = String(e);
     }
   }
   onMount(() => {
@@ -189,10 +198,16 @@
     await onchange();
   }
   async function resolve() {
-    await action(`/tracker/milestones/${milestoneID}/resolve`, {
-      choices,
-      revision: record?.local_revision,
-    });
+    try {
+      await action(`/tracker/milestones/${milestoneID}/resolve`, {
+        choices: { ...choices },
+        revision: record.local_revision,
+        conflict_token: record.conflict_token,
+      });
+    } catch (e) {
+      if ((e as { status?: number }).status === 409) await refresh();
+      throw e;
+    }
     choices = {};
   }
   function addField(k: string) {
@@ -337,9 +352,8 @@
               </fieldset>
             {/each}
             <button
-              disabled={busy ||
-                Object.keys(choices).length !==
-                  Object.keys(record.conflicts).length}
+              disabled={busy || !record.conflict_token ||
+                !Object.keys(record.conflicts).every((field) => choices[field])}
               onclick={() => run(resolve)}>{t.resolve}</button
             >
           {/if}

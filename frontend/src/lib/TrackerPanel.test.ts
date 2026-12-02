@@ -373,6 +373,8 @@ describe("Tracker UI", () => {
     data.records = [
       {
         local_id: "m1",
+        local_revision: 3,
+        conflict_token: "snapshot-1",
         issue_key: "CORE-1",
         url: "https://tracker.yandex.ru/CORE-1",
         state: "conflict",
@@ -402,7 +404,7 @@ describe("Tracker UI", () => {
       expect(api).toHaveBeenCalledWith(
         "/tracker/milestones/m1/resolve",
         "POST",
-        { choices: { title: "remote" } },
+        { choices: { title: "remote" }, revision: 3, conflict_token: "snapshot-1" },
       ),
     );
   });

@@ -319,6 +319,8 @@ export const trackerRu: typeof trackerEn = {
 
 // Backend diagnostics remain stable for API clients; translate them at the UI boundary.
 const messagesRu: Record<string, string> = {
+  "Tracker conflict changed; review the current values":
+    "Конфликт Трекера изменился. Проверьте текущие значения.",
   "Settings changed in another session; reload before saving":
     "Настройки изменены в другой сессии. Обновите страницу и проверьте изменения перед сохранением",
   "Finish or unlink pending operations before changing their mapping context":

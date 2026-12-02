@@ -92,7 +92,7 @@ All routes require the existing session and mutation CSRF header. Credentials ar
 | POST | `/api/projects/{id}/tracker/retry` | Resets only this project's outbox attempts/backoff; then synchronize |
 | POST | `/api/tracker/milestones/{id}/publish` | `{ "selection_id": "core-releases" }`; stable queue destination from the milestone's project only; 202 after durable enqueue |
 | POST | `/api/tracker/milestones/{id}/unlink` | Excludes the stable external identity and clears its pending work; retains both objects |
-| POST | `/api/tracker/milestones/{id}/resolve` | `{ "revision": 7, "choices": { "title": "local", "description": "remote" } }`; choose every disputed field using the owning project's mapping |
+| POST | `/api/tracker/milestones/{id}/resolve` | `{ "revision": 7, "conflict_token": "token-from-status", "choices": { "title": "local", "description": "remote" } }`; choose every disputed field using the owning project's mapping |
 
 Settings GET returns revision 0 for an unsaved configuration. PUT requires that revision and returns the new one. Stale saves return 409; reload and review before retrying. Shared settings contain no selections or mappings, and project selections contain only stable `id`, `queue`, and `query` (no `project_id`/`new_project`). Unknown/legacy fields return 400. Nonexistent project IDs return 404. Legacy global `/api/tracker/preview` and `/api/tracker/import` return 410; they cannot overwrite project mappings.
 
@@ -121,8 +121,8 @@ Never replace the revision on a stale full form and automatically resubmit it.
 
 `PUT /api/projects/order` now requires
 `{"ids":["p1","p2"],"revisions":{"p1":3,"p2":8}}`; stale lane revisions return 409.
-Conflict resolution requires `{"revision":7,"choices":{"title":"remote"}}`.
-Tracker status records include `local_revision` for this purpose. Actual entity
+Conflict resolution requires `{"revision":7,"conflict_token":"token-from-status","choices":{"title":"remote"}}`.
+Tracker status includes `local_revision` and a `conflict_token` for disputed records. Send both values from the same response. A missing or changed token returns 409. Refresh the conflict and review changes before resubmitting. Actual entity
 changes from imports, synchronization, resolution, URL binding, and reordering
 advance the same revision. Synchronization bookkeeping alone does not.
 

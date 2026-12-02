@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -104,12 +107,12 @@ func TestIntegrityOrganizationPendingDefense(t *testing.T) {
 	c.expect("PUT", "/api/tracker/config", jsonText(connection), 409)
 	// Even a bypass of the configuration API cannot retarget persisted work.
 	c.s.db.Exec("UPDATE tracker_outbox SET organization='X-Org-ID:other'")
-	if e := c.s.publishPending(context.Background(), cfg); e == nil {
+	if e := c.s.publishPending(context.Background(), cfg, ""); e == nil {
 		t.Fatal("worker accepted organization mismatch")
 	}
 	c.s.db.Exec("UPDATE tracker_outbox SET organization='X-Org-ID:org'")
 	c.s.db.Exec("UPDATE tracker_publications SET organization='X-Org-ID:other'")
-	if e := c.s.publishPending(context.Background(), cfg); e == nil {
+	if e := c.s.publishPending(context.Background(), cfg, ""); e == nil {
 		t.Fatal("worker accepted publication journal identity mismatch")
 	}
 	if f.creates != 0 || f.pages != 0 {
@@ -252,5 +255,74 @@ func TestIntegrityDeletionPreservesPublicationRecovery(t *testing.T) {
 	c.s.db.QueryRow("SELECT external_id,state FROM tracker_publications WHERE local_id=?", m.ID).Scan(&external, &state)
 	if external == "" || state != "recovered_requires_decision" || f.creates != 1 {
 		t.Fatal(external, state, f.creates)
+	}
+}
+
+func TestIntegrityRejectsStaleTrackerConflictSnapshot(t *testing.T) {
+	c, fake, cfg := trackerSetup(t)
+	fake.add("1", "baseline")
+	importTracker(t, c)
+	m := localByExternal(t, c.s, "1")
+	editTrackerTitle(c, m.ID, "local")
+	fake.issues["1"]["summary"] = "shown remote"
+	c.s.processTrackerOutbox(context.Background())
+	read := func() TrackerRecord {
+		t.Helper()
+		var status struct{ Records []TrackerRecord }
+		if err := json.Unmarshal(c.expect("GET", "/api/projects/"+m.ProjectID+"/tracker", "", 200), &status); err != nil || len(status.Records) != 1 {
+			t.Fatalf("read Tracker record: %+v %v", status, err)
+		}
+		return status.Records[0]
+	}
+	first := read()
+	fake.issues["1"]["summary"] = "new remote"
+	_ = c.s.syncTracker(context.Background(), cfg)
+	latest := read()
+	if first.LocalRevision != latest.LocalRevision || first.ConflictToken == "" || latest.ConflictToken == "" || first.ConflictToken == latest.ConflictToken {
+		t.Fatalf("unexpected revisions/tokens: %+v %+v", first, latest)
+	}
+	path := "/api/tracker/milestones/" + m.ID + "/resolve"
+	payload := map[string]any{"revision": first.LocalRevision, "choices": map[string]string{"title": "remote"}}
+	for _, token := range []any{nil, first.ConflictToken} {
+		if token != nil {
+			payload["conflict_token"] = token
+		}
+		if code, body := c.call("POST", path, jsonText(payload)); code != 409 {
+			t.Fatalf("stale request returned %d: %s", code, body)
+		}
+	}
+	var queued int
+	if err := c.s.db.QueryRow("SELECT count(*) FROM tracker_outbox WHERE local_id=?", m.ID).Scan(&queued); err != nil || queued != 0 {
+		t.Fatalf("stale request changed the outbox: %d %v", queued, err)
+	}
+	if current := localByExternal(t, c.s, "1"); current.Title != "local" || current.Revision != first.LocalRevision {
+		t.Fatalf("stale resolution changed the milestone: %+v", current)
+	}
+	payload["conflict_token"] = latest.ConflictToken
+	c.expect("POST", path, jsonText(payload), 200)
+	if current := localByExternal(t, c.s, "1"); current.Title != "new remote" {
+		t.Fatalf("fresh resolution picked the wrong value: %+v", current)
+	}
+}
+
+func TestOpenDBRejectsNewerSchemaBeforeMigrating(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "future.db")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY); INSERT INTO schema_migrations VALUES (?)", schemaVersion+1); err != nil {
+		t.Fatal(err)
+	}
+	if db, err := OpenDB(path); err == nil {
+		db.Close()
+		t.Fatal("newer schema accepted")
+	} else if !strings.Contains(err.Error(), "newer than supported") {
+		t.Fatal(err)
+	}
+	var migrated int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='projects'").Scan(&migrated); err != nil || migrated != 0 {
+		t.Fatalf("newer schema was modified: %d %v", migrated, err)
 	}
 }

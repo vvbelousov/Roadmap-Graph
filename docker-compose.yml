@@ -2,7 +2,9 @@ services:
   roadmap:
     build: .
     ports:
-      - 8080:8080
+      - target: 8080
+        published: "8080"
+        host_ip: "${ROADMAP_BIND_IP:-127.0.0.1}"
     environment:
       ROADMAP_PASSWORD: ${ROADMAP_PASSWORD:?Set ROADMAP_PASSWORD in .env (at least 12 characters)}
       ROADMAP_COOKIE_SECURE: ${ROADMAP_COOKIE_SECURE:-false}

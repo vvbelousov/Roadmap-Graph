@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	_ "embed"
+	"fmt"
 	_ "github.com/mattn/go-sqlite3"
 	"os"
 	"path/filepath"
@@ -23,6 +24,29 @@ var integrityMigration string
 //go:embed migrations/005_tracker_generation.sql
 var trackerGenerationMigration string
 
+const schemaVersion = 5
+
+func checkDatabaseVersion(path string) error {
+	db, err := sql.Open("sqlite3", path+"?mode=ro&_busy_timeout=5000")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var version int
+	err = db.QueryRow("SELECT COALESCE(max(version),0) FROM schema_migrations").Scan(&version)
+	if err != nil {
+		var exists int
+		if lookupErr := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='schema_migrations'").Scan(&exists); lookupErr == nil && exists == 0 {
+			return nil
+		}
+		return err
+	}
+	if version > schemaVersion {
+		return fmt.Errorf("database schema version %d is newer than supported version %d", version, schemaVersion)
+	}
+	return nil
+}
+
 func OpenDB(path string) (*sql.DB, error) {
 	if path != ":memory:" {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -33,6 +57,9 @@ func OpenDB(path string) (*sql.DB, error) {
 			return nil, e
 		}
 		f.Close()
+		if e = checkDatabaseVersion(path); e != nil {
+			return nil, e
+		}
 		if e = os.Chmod(path, 0600); e != nil {
 			return nil, e
 		}
