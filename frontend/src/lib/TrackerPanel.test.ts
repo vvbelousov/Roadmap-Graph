@@ -49,6 +49,34 @@ const projects = [
   },
 ];
 describe("Tracker UI", () => {
+  it("saves a read-only completion timestamp in the project time zone", async () => {
+    const data = state();
+    data.config.fields.completed_date = { field: "changecompletiondate", writable: true, codec: "date" };
+    const api = vi.fn(async (_path: string, method?: string, body?: any) =>
+      method === "PUT" ? body : structuredClone(data),
+    );
+    render(TrackerPanel, { props: { api, projectID: "p1", lang: "en" } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Field and dependency mappings" }));
+    const completion = within(screen.getByRole("group", { name: "Completion date" }));
+    await fireEvent.change(completion.getByLabelText("Value format"), { target: { value: "datetime" } });
+    const allowWrite = completion.getByRole<HTMLInputElement>("checkbox", { name: "Allow outgoing changes" });
+    expect(allowWrite.disabled).toBe(true);
+    expect(allowWrite.checked).toBe(false);
+    await fireEvent.input(screen.getByLabelText("Time zone for date and time fields"), {
+      target: { value: "Europe/Moscow" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Save Tracker settings" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith(
+      "/projects/p1/tracker/config", "PUT",
+      expect.objectContaining({
+        date_time_zone: "Europe/Moscow",
+        fields: expect.objectContaining({
+          completed_date: { field: "changecompletiondate", writable: false, codec: "datetime" },
+        }),
+      }),
+    ));
+  });
+
   it("uses the milestone URL to link an existing issue", async () => {
     const data = state();
     data.config.enabled = true;

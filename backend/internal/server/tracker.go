@@ -46,6 +46,7 @@ type TrackerConfig struct {
 	Interval      int                     `json:"poll_interval_seconds"`
 	Selections    []TrackerSelection      `json:"selections"`
 	Fields        map[string]TrackerField `json:"fields"`
+	DateTimeZone  string                  `json:"date_time_zone,omitempty"`
 	Statuses      map[string]string       `json:"statuses"`
 	WriteStatuses map[string]string       `json:"write_statuses"`
 	Links         []TrackerLinkMapping    `json:"links"`
@@ -142,19 +143,26 @@ func validateTracker(c TrackerConfig) error {
 	}
 	used := map[string]bool{}
 	for k, f := range c.Fields {
-		if !has(mappedFields, k) || f.Field == "" || used[f.Field] || !has([]string{"string", "date", "id", "single_id", "status"}, f.Codec) {
+		if !has(mappedFields, k) || f.Field == "" || used[f.Field] || !has([]string{"string", "date", "datetime", "id", "single_id", "status"}, f.Codec) {
 			return fmt.Errorf("invalid or duplicate field mapping: %s", k)
 		}
 		used[f.Field] = true
 		if k == "status" && (f.Field != "status" || f.Codec != "status") {
 			return fmt.Errorf("status requires status codec")
 		}
-		if (k == "planned_date" || k == "completed_date") && f.Codec != "date" {
-			return fmt.Errorf("dates require date codec")
+		isDate := k == "planned_date" || k == "completed_date"
+		if isDate && f.Codec != "date" && f.Codec != "datetime" {
+			return fmt.Errorf("dates require date or datetime codec")
+		}
+		if f.Codec == "datetime" && (!isDate || f.Writable) {
+			return fmt.Errorf("datetime is only supported for read-only milestone dates")
 		}
 		if has([]string{"id", "key", "unique", "queue", "version", "status"}, f.Field) && k != "status" {
 			return fmt.Errorf("reserved Tracker field")
 		}
+	}
+	if _, err := trackerDateTimeLocation(c.DateTimeZone); err != nil {
+		return err
 	}
 	for _, v := range c.Statuses {
 		if !has([]string{"planned", "in_progress", "completed", "delayed", "cancelled"}, v) {
@@ -250,7 +258,7 @@ func remoteFields(issue map[string]any, c TrackerConfig) (map[string]string, err
 		s := ""
 		if v != nil {
 			switch f.Codec {
-			case "string", "date":
+			case "string", "date", "datetime":
 				var ok bool
 				s, ok = v.(string)
 				if !ok {
@@ -282,6 +290,13 @@ func remoteFields(issue map[string]any, c TrackerConfig) (map[string]string, err
 		}
 		if f.Codec == "date" && s != "" && !date(s) {
 			return nil, fmt.Errorf("field %s requires ISO date-only data", f.Field)
+		}
+		if f.Codec == "datetime" && s != "" {
+			var err error
+			s, err = trackerCalendarDate(s, c.DateTimeZone)
+			if err != nil {
+				return nil, fmt.Errorf("field %s requires ISO date-time data with a time zone", f.Field)
+			}
 		}
 		if f.Codec == "status" {
 			var ok bool
@@ -711,7 +726,10 @@ func sameConfigMapping(a, b TrackerConfig) bool {
 	}
 	for k, f := range a.Fields {
 		other, ok := b.Fields[k]
-		if !ok || f.Field != other.Field || f.Codec != other.Codec {
+		// Both date codecs use the same local date-only baseline. Moving to
+		// an incoming-only timestamp on the same field preserves that contract.
+		dateTimeUpgrade := f.Codec == "date" && other.Codec == "datetime" && !other.Writable
+		if !ok || f.Field != other.Field || (f.Codec != other.Codec && !dateTimeUpgrade) {
 			return false
 		}
 	}
