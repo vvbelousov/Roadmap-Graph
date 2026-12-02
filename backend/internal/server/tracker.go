@@ -51,19 +51,21 @@ type TrackerConfig struct {
 	Links         []TrackerLinkMapping    `json:"links"`
 }
 type TrackerRecord struct {
-	ConflictToken string                     `json:"conflict_token,omitempty"`
-	LocalRevision int64                      `json:"local_revision"`
-	ProjectID     string                     `json:"project_id"`
-	ExternalID    string                     `json:"external_id"`
-	ConnectionID  string                     `json:"connection_id"`
-	Key           string                     `json:"issue_key"`
-	LocalID       string                     `json:"local_id"`
-	URL           string                     `json:"url"`
-	Version       int                        `json:"version"`
-	Baseline      map[string]string          `json:"baseline"`
-	State         string                     `json:"state"`
-	Error         string                     `json:"error"`
-	Conflicts     map[string]TrackerConflict `json:"conflicts"`
+	BindingRevision int64                      `json:"-"`
+	Excluded        bool                       `json:"excluded"`
+	ConflictToken   string                     `json:"conflict_token,omitempty"`
+	LocalRevision   int64                      `json:"local_revision"`
+	ProjectID       string                     `json:"project_id"`
+	ExternalID      string                     `json:"external_id"`
+	ConnectionID    string                     `json:"connection_id"`
+	Key             string                     `json:"issue_key"`
+	LocalID         string                     `json:"local_id"`
+	URL             string                     `json:"url"`
+	Version         int                        `json:"version"`
+	Baseline        map[string]string          `json:"baseline"`
+	State           string                     `json:"state"`
+	Error           string                     `json:"error"`
+	Conflicts       map[string]TrackerConflict `json:"conflicts"`
 }
 type TrackerConflict struct {
 	Baseline string `json:"baseline"`
@@ -71,6 +73,7 @@ type TrackerConflict struct {
 	Remote   string `json:"remote"`
 }
 type TrackerPreviewItem struct {
+	Relink     bool              `json:"relink,omitempty"`
 	ExternalID string            `json:"external_id"`
 	Key        string            `json:"issue_key"`
 	Version    int               `json:"version"`
@@ -193,7 +196,7 @@ func validateTracker(c TrackerConfig) error {
 }
 func (s *Server) trackerRecords() ([]TrackerRecord, error) {
 	out := []TrackerRecord{}
-	rows, e := s.db.Query("SELECT r.external_id,r.connection_id,r.issue_key,COALESCE(r.local_id,''),r.url,r.version,r.baseline,r.state,r.error,r.conflicts,COALESCE(r.project_id,''),COALESCE(m.revision,0) FROM tracker_records r LEFT JOIN milestones m ON m.id=r.local_id ORDER BY r.issue_key")
+	rows, e := s.db.Query("SELECT r.external_id,r.connection_id,r.issue_key,COALESCE(r.local_id,''),r.url,r.version,r.baseline,r.state,r.error,r.conflicts,COALESCE(r.project_id,''),COALESCE(m.revision,0),r.excluded,r.binding_revision FROM tracker_records r LEFT JOIN milestones m ON m.id=r.local_id ORDER BY r.issue_key")
 	if e != nil {
 		return out, e
 	}
@@ -201,7 +204,7 @@ func (s *Server) trackerRecords() ([]TrackerRecord, error) {
 	for rows.Next() {
 		var x TrackerRecord
 		var b, c string
-		if e = rows.Scan(&x.ExternalID, &x.ConnectionID, &x.Key, &x.LocalID, &x.URL, &x.Version, &b, &x.State, &x.Error, &c, &x.ProjectID, &x.LocalRevision); e != nil {
+		if e = rows.Scan(&x.ExternalID, &x.ConnectionID, &x.Key, &x.LocalID, &x.URL, &x.Version, &b, &x.State, &x.Error, &c, &x.ProjectID, &x.LocalRevision, &x.Excluded, &x.BindingRevision); e != nil {
 			return out, e
 		}
 		json.Unmarshal([]byte(b), &x.Baseline)
@@ -343,7 +346,7 @@ func saveRecord(tx *sql.Tx, x TrackerRecord) error {
 	if x.LocalID == "" {
 		local = nil
 	}
-	res, e := tx.Exec(`INSERT INTO tracker_records(external_id,connection_id,issue_key,local_id,url,version,baseline,state,error,conflicts,project_id) VALUES(?,'tracker',?,?,?,?,?,?,?,?,?) ON CONFLICT(external_id) DO UPDATE SET issue_key=excluded.issue_key,local_id=excluded.local_id,url=excluded.url,version=excluded.version,baseline=excluded.baseline,state=excluded.state,error=excluded.error,conflicts=excluded.conflicts,project_id=excluded.project_id WHERE tracker_records.local_id IS excluded.local_id AND tracker_records.project_id IS excluded.project_id`, x.ExternalID, x.Key, local, x.URL, x.Version, jsonText(x.Baseline), x.State, x.Error, jsonText(x.Conflicts), nullableProject(x.ProjectID))
+	res, e := tx.Exec(`INSERT INTO tracker_records(external_id,connection_id,issue_key,local_id,url,version,baseline,state,error,conflicts,project_id) VALUES(?,'tracker',?,?,?,?,?,?,?,?,?) ON CONFLICT(external_id) DO UPDATE SET issue_key=excluded.issue_key,local_id=excluded.local_id,url=excluded.url,version=excluded.version,baseline=excluded.baseline,state=excluded.state,error=excluded.error,conflicts=excluded.conflicts,project_id=excluded.project_id,excluded=0 WHERE tracker_records.local_id IS excluded.local_id AND tracker_records.project_id IS excluded.project_id`, x.ExternalID, x.Key, local, x.URL, x.Version, jsonText(x.Baseline), x.State, x.Error, jsonText(x.Conflicts), nullableProject(x.ProjectID))
 	if e == nil {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return fmt.Errorf("External issue is already linked to another milestone or excluded")
@@ -468,6 +471,10 @@ func (s *Server) makePreview(ctx context.Context, c TrackerConfig) (TrackerPrevi
 	for _, x := range records {
 		known[x.ExternalID] = x
 	}
+	milestones := make(map[string]Milestone, len(g.Milestones))
+	for _, m := range g.Milestones {
+		milestones[m.ID] = m
+	}
 	issues := map[string]map[string]any{}
 	locals := map[string]string{}
 	seen := map[string]string{}
@@ -520,13 +527,16 @@ func (s *Server) makePreview(ctx context.Context, c TrackerConfig) (TrackerPrevi
 			}
 			seen[id] = pid
 			if x, ok := known[id]; ok {
-				if x.ProjectID != "" && x.ProjectID != c.ProjectID {
+				switch {
+				case x.Excluded:
+					p.Skipped = append(p.Skipped, TrackerNotice{Key: key, Reason: "Issue is excluded from imports"})
+				case x.ProjectID != "" && x.ProjectID != pid:
 					p.Skipped = append(p.Skipped, TrackerNotice{Key: key, Reason: "Issue is already linked to another Roadmap project"})
-					continue
-				}
-				if x.State != "unlinked" && x.LocalID != "" {
+				case x.State != "unlinked" && x.LocalID != "":
 					locals[id] = x.LocalID
 					issues[id] = v
+				case x.State == "unlinked" && x.LocalID != "" && milestones[x.LocalID].ProjectID == pid:
+					p.Items = append(p.Items, TrackerPreviewItem{Relink: true, ExternalID: id, Key: key, Milestone: milestones[x.LocalID]})
 				}
 				continue
 			}
@@ -568,7 +578,7 @@ func (s *Server) makePreview(ctx context.Context, c TrackerConfig) (TrackerPrevi
 			}
 			locals[id] = m.ID
 			issues[id] = v
-			p.Items = append(p.Items, TrackerPreviewItem{id, key, ver, m, f})
+			p.Items = append(p.Items, TrackerPreviewItem{ExternalID: id, Key: key, Version: ver, Milestone: m, Fields: f})
 		}
 	}
 	for _, status := range unmapped {
@@ -586,7 +596,9 @@ func (s *Server) makePreview(ctx context.Context, c TrackerConfig) (TrackerPrevi
 	p.Warnings = append(p.Warnings, warnings...)
 	newIDs := map[string]bool{}
 	for _, it := range p.Items {
-		newIDs[it.Milestone.ID] = true
+		if !it.Relink {
+			newIDs[it.Milestone.ID] = true
+		}
 	}
 	for _, d := range edges {
 		if newIDs[d.PrerequisiteID] || newIDs[d.DependentID] {
@@ -617,6 +629,12 @@ func (s *Server) applyPreview(p TrackerPreview) error {
 		}
 	}
 	for _, it := range p.Items {
+		if it.Relink {
+			if e = restoreTrackerBinding(tx, it.Milestone.ID, it.ExternalID, false); e != nil {
+				return e
+			}
+			continue
+		}
 		if e = insertMilestone(tx, it.Milestone); e != nil {
 			return e
 		}

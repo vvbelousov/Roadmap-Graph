@@ -63,6 +63,7 @@ func (s *Server) trackerRoutes() {
 	})
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/publish", s.publishTracker)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/unlink", s.unlinkTracker)
+	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/relink", s.relinkTracker)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/recover", s.recoverPublication)
 	s.mux.HandleFunc("POST /api/tracker/milestones/{id}/resolve", s.resolveTracker)
 }
@@ -534,6 +535,14 @@ func (s *Server) publishTracker(w http.ResponseWriter, r *http.Request) {
 	respond(w, 202, map[string]bool{"pending": true})
 }
 func (s *Server) unlinkTracker(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ExcludeFromImport bool `json:"exclude_from_import"`
+	}
+	// Older clients omitted this option and requested both actions.
+	body.ExcludeFromImport = true
+	if r.ContentLength != 0 && !decode(w, r, &body) {
+		return
+	}
 	tx, e := s.db.Begin()
 	if e != nil {
 		fail(w, 500, "Database error")
@@ -546,7 +555,7 @@ func (s *Server) unlinkTracker(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Database error")
 		return
 	}
-	_, e = tx.Exec("UPDATE tracker_records SET state='unlinked',error='',conflicts='{}' WHERE local_id=?", id)
+	_, e = tx.Exec("UPDATE tracker_records SET state='unlinked',excluded=?,binding_revision=binding_revision+1,error='',conflicts='{}' WHERE local_id=?", body.ExcludeFromImport, id)
 	if e == nil {
 		_, e = tx.Exec("DELETE FROM tracker_outbox WHERE local_id=?", id)
 	}
@@ -560,7 +569,7 @@ func (s *Server) unlinkTracker(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Database error")
 		return
 	}
-	respond(w, 200, map[string]bool{"unlinked": true})
+	respond(w, 200, map[string]bool{"unlinked": true, "excluded": body.ExcludeFromImport})
 }
 func (s *Server) resolveTracker(w http.ResponseWriter, r *http.Request) {
 	var b struct {
@@ -761,7 +770,7 @@ func (s *Server) deleteGraphObject(table, id string) (int64, error) {
 		if _, e = tx.Exec("UPDATE tracker_publications SET state=CASE WHEN external_id!='' THEN 'detached' WHEN state IN ('queued','cancelled_before_attempt') THEN 'cancelled_before_attempt' ELSE 'cancelled_requires_recovery' END WHERE "+where, id); e != nil {
 			return 0, e
 		}
-		if _, e = tx.Exec("UPDATE tracker_records SET state='unlinked',error='',conflicts='{}' WHERE "+where, id); e != nil {
+		if _, e = tx.Exec("UPDATE tracker_records SET state='unlinked',excluded=1,binding_revision=binding_revision+1,error='',conflicts='{}' WHERE "+where, id); e != nil {
 			return 0, e
 		}
 	}

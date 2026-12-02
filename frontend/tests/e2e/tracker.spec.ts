@@ -145,6 +145,20 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
       await route.fulfill({ json: { resolved: true } });
       return;
     }
+    if (path.endsWith("/unlink")) {
+      const { exclude_from_import } = route.request().postDataJSON();
+      expect(typeof exclude_from_import).toBe("boolean");
+      tracker.records[0].state = "unlinked";
+      tracker.records[0].excluded = exclude_from_import;
+      await route.fulfill({ json: { unlinked: true } });
+      return;
+    }
+    if (path.endsWith("/relink")) {
+      tracker.records[0].state = "pending_reconcile";
+      tracker.records[0].excluded = false;
+      await route.fulfill({ json: { linked: true } });
+      return;
+    }
     if (path === "/api/tracker") {
       await route.fulfill({
         json: {
@@ -208,6 +222,21 @@ test("Tracker connection setup, confirmed import and explicit conflict choice", 
   await updatedChoice.check();
   await resolve.click();
   await expect(page.getByText("Synchronization: Pending upload")).toBeVisible();
+  const exclude = page.getByRole("checkbox", { name: "Exclude from future imports" });
+  const unlink = page.getByRole("button", { name: "Unlink", exact: true });
+  const relink = page.getByRole("button", { name: "Link again", exact: true });
+  const excluded = page.getByText("Excluded from imports", { exact: true });
+  await expect(exclude).not.toBeChecked();
+  await unlink.click();
+  await expect(relink).toBeVisible();
+  await expect(excluded).toHaveCount(0);
+  await relink.click();
+  await exclude.check();
+  await unlink.click();
+  await expect(excluded).toBeVisible();
+  await relink.click();
+  await expect(excluded).toHaveCount(0);
+  await expect(exclude).not.toBeChecked();
   await page.getByRole("button", { name: "Theme", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
