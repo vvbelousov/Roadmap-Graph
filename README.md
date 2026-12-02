@@ -117,8 +117,9 @@ deployments label password-only sessions `shared` and automated changes
 
 ## Scenarios and portable graph files
 
-Open **Scenarios**, name a draft and add the milestones whose planned dates you
-want to change. Preview compares current and proposed dates and reports new,
+For one milestone, use **What-if simulation** in its details to preview the
+impact and apply a date without leaving the timeline. Open **Scenarios** to name
+a draft and change several milestones together. Preview compares current and proposed dates and reports new,
 cleared and changed conflicts without writing. Applying rechecks the reviewed
 graph snapshot and commits only the chosen dates with their Tracker outbox
 entries. The draft stays in the current app session while navigating.
