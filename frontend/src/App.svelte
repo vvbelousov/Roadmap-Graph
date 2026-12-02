@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { layoutTimeline, markerNeighbor } from "./lib/timeline";
   import { en, ru } from "./i18n";
-  import ScenarioPanel from "./lib/ScenarioPanel.svelte";
+  import ScenarioPanel, { type ScenarioReview } from "./lib/ScenarioPanel.svelte";
   import WorkspaceData from "./lib/WorkspaceData.svelte";
   import TrackerPanel from "./lib/TrackerPanel.svelte";
   import TrackerConnection from "./lib/TrackerConnection.svelte";
@@ -43,6 +43,7 @@
     error = $state("");
   let namedLogin = $state(false), username = $state(""), actor = $state("");
   let scenario = $state({ name: "", changes: [] as { milestone_id: string; planned_date: string }[] });
+  let datePreview = $state<ScenarioReview | null>(null);
   let scenarioLabel = $derived(lang === "ru" ? "Сценарии" : "Scenarios");
   let conflicts = $derived(localConflicts(graph.milestones, graph.dependencies));
   let hidden = $state<string[]>([]),
@@ -144,8 +145,15 @@
         ? `${Number(dates[dates.length - 1].slice(0, 4)) + 1}-03-01`
         : `${new Date().getFullYear() + 1}-03-01`,
   );
+  let previewChange = $derived(datePreview?.dates.find(change =>
+    change.milestone_id === selected &&
+    change.original_date === current?.planned_date &&
+    milestones.some(m => m.id === change.milestone_id)));
+  let previewStart = $derived(previewChange && previewChange.proposed_date < start ? previewChange.proposed_date : start);
+  let previewEnd = $derived(previewChange && previewChange.proposed_date > end ? previewChange.proposed_date : end);
+  let previewExtendsRange = $derived(previewStart !== start || previewEnd !== end);
   let width = $derived(
-    Math.max(
+    previewExtendsRange ? Math.max(180, viewWidth) : Math.max(
       viewWidth,
       Math.round(
         ((utc(end).getTime() - utc(start).getTime()) / 86400000) *
@@ -153,7 +161,7 @@
       ) + 180,
     ),
   );
-  let scale = $derived(timelineScale(start, end, width));
+  let scale = $derived(timelineScale(previewStart, previewEnd, width));
   let layout = $derived(layoutTimeline(visibleProjects, milestones, date => scale(utc(date)), width));
   let height = $derived(layout.height);
   let ticks = $derived(scale.ticks(Math.max(4, Math.floor(width / 110))));
@@ -178,6 +186,57 @@
         rendered.has(e.dependent_milestone_id),
     ),
   );
+  let previewPoint = $derived.by(() => {
+    if (!previewChange) return null;
+    const origin = rendered.get(previewChange.milestone_id);
+    if (!origin) return null;
+    return {
+      origin, x: scale(utc(previewChange.proposed_date)), y: origin.y,
+      date: previewChange.proposed_date, id: previewChange.milestone_id,
+    };
+  });
+  let previewEdges = $derived.by(() => {
+    if (!previewPoint || !datePreview || !showEdges) return [];
+    const key = (a: string, b: string) => `${a}/${b}`;
+    const effects = new Map<string, string>();
+    for (const c of datePreview.new_conflicts) {
+      effects.set(key(c.prerequisite_milestone_id, c.dependent_milestone_id), "worse");
+    }
+    for (const c of datePreview.cleared_conflicts) {
+      effects.set(key(c.prerequisite_milestone_id, c.dependent_milestone_id), "better");
+    }
+    for (const { before, after } of datePreview.changed_conflicts) {
+      effects.set(key(after.prerequisite_milestone_id, after.dependent_milestone_id),
+        after.days > before.days ? "worse" : "better");
+    }
+    const point = previewPoint;
+    return edges.flatMap(edge => {
+      const a = edge.prerequisite_milestone_id;
+      const b = edge.dependent_milestone_id;
+      if (a !== point.id && b !== point.id) return [];
+      const from = a === point.id ? point : rendered.get(a)!;
+      const to = b === point.id ? point : rendered.get(b)!;
+      return [{
+        id: edge.id,
+        shape: edgePath(from.x, from.y, to.x, to.y),
+        effect: edge.dependency_type === "requires" ? effects.get(key(a, b)) || "neutral" : "neutral",
+        related: edge.dependency_type === "related_to",
+      }];
+    });
+  });
+  function showDatePreview(review: ScenarioReview | null) {
+    datePreview = review;
+    if (!review) return;
+    void tick().then(() => {
+      const point = previewPoint;
+      if (!scroller || !point || datePreview?.preview_token !== review.preview_token) return;
+      const left = scroller.scrollLeft;
+      const width = scroller.clientWidth;
+      if (point.x < left + 24 || point.x > left + width - 24) {
+        scroller.scrollLeft = point.x - width / 2;
+      }
+    });
+  }
   $effect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = lang;
@@ -884,6 +943,12 @@
                 >
               </div>
             </div>
+            {#if previewPoint}
+              <p class="timeline-preview-label" role="status">
+                <strong>{lang === "ru" ? "Предпросмотр" : "Preview"}</strong>
+                · {current?.title} → {date(previewPoint.date)}
+              </p>
+            {/if}
             <div class="graph-body">
               <div class="lane-labels">
                 {#each visibleProjects as p (p.id)}<div
@@ -992,6 +1057,12 @@
                         marker-end="url(#arrow)"
                         class="dependency"
                       />{/each}{/if}
+                  {#each previewEdges as edge (edge.id)}
+                    <path data-testid="preview-dependency" data-dependency-id={edge.id}
+                      data-effect={edge.effect} class="preview-dependency"
+                      d={edge.shape} stroke-dasharray={edge.related ? "3 5" : "8 5"}
+                      marker-end="url(#arrow)" aria-hidden="true" />
+                  {/each}
                   {#if scale(new Date()) > 0 && scale(new Date()) < width}<line
                       x1={scale(new Date())}
                       y1="0"
@@ -1107,6 +1178,15 @@
                         )}</title
                       ></g
                     >{/each}
+                  {#if previewPoint}
+                    {@const point = previewPoint}
+                    <g class="timeline-date-preview" aria-hidden="true">
+                      <line x1={point.origin.x} y1={point.origin.y + 13}
+                        x2={point.x} y2={point.y + 13} marker-end="url(#arrow)" />
+                      <circle data-testid="date-preview-marker" cx={point.x} cy={point.y} r="11"
+                        data-milestone-id={point.id} data-date={point.date} />
+                    </g>
+                  {/if}
                   <line
                     x1="0"
                     y1={height - 45}
@@ -1218,7 +1298,7 @@
             </div>
           </div>
           {#key current.id}
-            <ScenarioPanel {api} {lang} milestones={graph.milestones} milestone={current} onchange={() => load(false)} />
+            <ScenarioPanel {api} {lang} milestones={graph.milestones} milestone={current} onpreview={showDatePreview} onchange={() => load(false)} />
           {/key}
           {#if current.description}<h3>{t.description}</h3>
             <p class="description">

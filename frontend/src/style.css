@@ -1454,3 +1454,32 @@ dialog .form-grid > label {
   stroke: var(--edge-color);
   opacity: .95;
 }
+
+.timeline-preview-label {
+  color: var(--text);
+  margin: 0 16px;
+  padding: 6px 10px;
+  border-left: 3px dashed var(--accent);
+}
+.preview-dependency,
+.timeline-date-preview {
+  pointer-events: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.preview-dependency {
+  fill: none;
+}
+.preview-dependency[data-effect="worse"] {
+  stroke: #e56067;
+}
+.preview-dependency[data-effect="better"] {
+  stroke: #32946f;
+}
+.timeline-date-preview line {
+  stroke-dasharray: 2 4;
+}
+.timeline-date-preview circle {
+  fill: var(--surface);
+  stroke-dasharray: 4 3;
+}

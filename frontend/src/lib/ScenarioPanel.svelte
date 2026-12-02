@@ -1,17 +1,22 @@
-<script lang="ts">
-  import type { Conflict, Milestone } from "./graph";
-  import { en, ru } from "../i18n";
+<script module lang="ts">
+  import type { Conflict } from "./graph";
 
-  type Change = { milestone_id: string; planned_date: string };
-  type Review = {
+  export type ScenarioReview = {
     preview_token: string;
     dates: { milestone_id: string; original_date: string; proposed_date: string }[];
     new_conflicts: Conflict[];
     cleared_conflicts: Conflict[];
     changed_conflicts: { before: Conflict; after: Conflict }[];
   };
+</script>
+
+<script lang="ts">
+  import type { Milestone } from "./graph";
+  import { en, ru } from "../i18n";
+
+  type Change = { milestone_id: string; planned_date: string };
   let {
-    api, milestones, lang, milestone, draft = $bindable({ name: "", changes: [] }), onchange,
+    api, milestones, lang, milestone, draft = $bindable({ name: "", changes: [] }), onchange, onpreview,
   }: {
     api: (path: string, method?: string, body?: unknown) => Promise<any>;
     milestones: Milestone[];
@@ -19,6 +24,7 @@
     draft?: { name: string; changes: Change[] };
     milestone?: Milestone;
     onchange: () => Promise<unknown>;
+    onpreview?: (review: ScenarioReview | null) => void;
   } = $props();
 
   let t = $derived(lang === "ru" ? {
@@ -45,7 +51,12 @@
     ? !!proposedDate && proposedDate !== milestone.planned_date
     : !!draft.name.trim() && !!draft.changes.length && draft.changes.every(c => c.planned_date));
   let conflictHeading = $derived(milestone ? "h4" : "h2");
-  let review = $state<Review | null>(null);
+  let review = $state<ScenarioReview | null>(null);
+  $effect(() => {
+    if (!onpreview) return;
+    onpreview(review);
+    return () => onpreview?.(null);
+  });
   let busy = $state(false), error = $state(""), notice = $state("");
   let byID = $derived(new Map(milestones.map(m => [m.id, m])));
   let added = $derived(new Set(draft.changes.map(c => c.milestone_id)));
