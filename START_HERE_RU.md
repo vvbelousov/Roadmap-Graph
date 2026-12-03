@@ -1,5 +1,7 @@
 # Roadmap Graph
 
+<img src="frontend/public/roadmap-graph.svg" width="96" height="96" alt="Логотип Roadmap Graph">
+
 Архив содержит исходники, собранный frontend и исполняемый файл для Linux x86-64 с glibc. SQLite включён в backend; отдельный сервер БД не нужен.
 
 ## Быстрый локальный запуск без Docker

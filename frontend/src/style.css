@@ -178,9 +178,10 @@ small,
   white-space: nowrap;
 }
 .logo {
-  color: #7996ff;
-  font-size: 32px;
-  line-height: 1;
+  display: block;
+  flex: none;
+  width: 32px;
+  height: 32px;
 }
 .topbar nav {
   display: flex;
@@ -1235,7 +1236,8 @@ dialog .form-grid > label {
     gap: 5px;
   }
   .logo {
-    font-size: 25px;
+    width: 25px;
+    height: 25px;
   }
   .topbar nav {
     display: none;
