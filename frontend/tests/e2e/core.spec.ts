@@ -9,8 +9,19 @@ test("authenticated roadmap CRUD, dependencies, conflicts and persistence", asyn
     "Set ROADMAP_TEST_PASSWORD; run only against an isolated test database.",
   );
   await page.goto("/");
+  const favicon = page.locator('link[rel="icon"]');
+  await expect(favicon).toHaveAttribute("href", "/roadmap-graph.svg");
+  const icon = await page.request.get("/roadmap-graph.svg");
+  expect(icon.ok()).toBe(true);
+  expect(icon.headers()["content-type"]).toMatch(/^image\/svg\+xml\b/);
+  const signInLogo = page.locator(".auth-card .brand img");
+  await expect(signInLogo).toHaveAttribute("src", "/roadmap-graph.svg");
+  await expect.poll(() => signInLogo.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
   await page.getByLabel("Password", { exact: true }).fill(password!);
   await page.getByRole("button", { name: /^Sign in/ }).click();
+  const brand = page.getByRole("link", { name: "Roadmap Graph", exact: true });
+  await expect(brand.locator("img")).toHaveAttribute("src", "/roadmap-graph.svg");
   await expect(
     page.getByRole("button", { name: "Add project", exact: true }),
   ).toBeVisible();

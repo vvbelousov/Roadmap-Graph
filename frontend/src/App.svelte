@@ -550,13 +550,18 @@
   const safeURL = (s: string) => (/^https?:\/\//i.test(s) ? s : "");
 </script>
 
+{#snippet brandContent()}
+  <img class="logo" src="/roadmap-graph.svg" width="32" height="32" alt="" />
+  Roadmap Graph
+{/snippet}
+
 {#if loading}<main class="auth">
-    <div class="brand"><span class="logo">⌘</span> Roadmap Graph</div>
+    <div class="brand">{@render brandContent()}</div>
     <p>{t.load}</p>
   </main>
 {:else if !authenticated}<main class="auth">
     <div class="auth-card">
-      <div class="brand"><span class="logo">⌘</span> Roadmap Graph</div>
+      <div class="brand">{@render brandContent()}</div>
       <h1>{t.login}</h1>
       <p>{t.loginHint}</p>
       <form
@@ -596,7 +601,7 @@
       onclick={(e) => {
         e.preventDefault();
         navigate("overview");
-      }}><span class="logo">⌘</span> Roadmap Graph</a
+      }}>{@render brandContent()}</a
     >
     <nav>
       <button

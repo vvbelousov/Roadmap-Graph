@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img">
+  <title>Roadmap Graph</title>
+  <g fill="none" stroke="#7952ED" stroke-width="9"
+     stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="32" cy="24" r="10"/>
+    <circle cx="32" cy="64" r="10"/>
+    <circle cx="32" cy="104" r="10"/>
+    <path d="M32 36V52 M32 76V92"/>
+    <path d="M44 64H75a20 20 0 0 0 0-40H57"/>
+    <path d="m66 16-9 8 9 8"/>
+    <path d="M40.485 72.485 69 101a13 13 0 0 0 18.385 0L104 84.385"/>
+    <path d="M92 84.385h12v12"/>
+  </g>
+</svg>

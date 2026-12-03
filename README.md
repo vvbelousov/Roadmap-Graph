@@ -1,5 +1,7 @@
 # Roadmap Graph
 
+<img src="frontend/public/roadmap-graph.svg" width="96" height="96" alt="Roadmap Graph logo">
+
 **See how your products evolve, connect, and depend on each other.**
 
 A lightweight self-hosted roadmap for interconnected products. Each project occupies a horizontal lane; every milestone's horizontal position represents an ISO calendar date. Directed connections run from the prerequisite to the dependent. This is a focused release-planning tool, not an issue tracker.
